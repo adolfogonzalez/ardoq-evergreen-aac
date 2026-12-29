@@ -18,7 +18,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from ardoq_sync.architecture.technology_products import classify_technology_product
 from ardoq_sync.utils.exceptions import ConfigurationError
@@ -30,6 +30,10 @@ SCHEMA_VERSION = 1
 SETTING = "PRODUCT_REFERENCE_PATH"
 # The node field a connector stamps with the IDs of the capabilities in use.
 CAPABILITIES_FIELD = "product_capabilities"
+# The field beside it with the IDs that were looked for: a capability that is in
+# this list and not in the other is not in use, and one in neither was never
+# looked for. It has no name in Ardoq (ADR 0090).
+LOOKED_FOR_FIELD = "product_capabilities_looked_for"
 
 MAX_PRODUCTS = 500
 MAX_CAPABILITIES = 50
@@ -41,11 +45,12 @@ MAX_PATH_SEGMENTS = 8
 
 WHEN_PRESENT = "present"
 WHEN_EQUALS = "equals"
+WHEN_AT_LEAST = "atLeast"
 
 _ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _SEGMENT = re.compile(r"^[A-Za-z0-9_]+$")
 _PRODUCT_KEYS = frozenset({"id", "documents", "capabilities"})
-_CAPABILITY_KEYS = frozenset({"id", "name", "description", "property", "when"})
+_CAPABILITY_KEYS = frozenset({"id", "name", "description", "property", "orProperty", "when"})
 
 
 class ProductReferenceError(ConfigurationError):
@@ -60,22 +65,40 @@ class Capability:
     name: str
     description: str
     path: Tuple[str, ...]
-    # WHEN_PRESENT, or the value the property equals.
+    # WHEN_PRESENT, or the value the property equals or the number it reaches.
     equals: Optional[object] = None
+    at_least: int = 0
     when: str = WHEN_PRESENT
+    # A second property that shows the same capability, where the provider uses
+    # another one for some instances of the product.
+    or_path: Tuple[str, ...] = ()
+
+    @property
+    def paths(self) -> Tuple[Tuple[str, ...], ...]:
+        """Where the capability is shown: one property, or either of two."""
+        return (self.path, self.or_path) if self.or_path else (self.path,)
 
     @property
     def source_property(self) -> str:
-        return ".".join(self.path)
+        return " or ".join(".".join(path) for path in self.paths)
 
     def in_use(self, properties: Mapping[str, Any]) -> bool:
+        return any(self._shown(properties, path) for path in self.paths)
+
+    def _shown(self, properties: Mapping[str, Any], path: Tuple[str, ...]) -> bool:
         value: object = properties
-        for segment in self.path:
+        for segment in path:
             if not is_json_object(value):
                 return False
             value = value.get(segment)
         if self.when == WHEN_EQUALS:
             return type(value) is type(self.equals) and value == self.equals
+        if self.when == WHEN_AT_LEAST:
+            return (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and value >= self.at_least
+            )
         # Present: a value that says something. An empty list of rules, an empty
         # document and false all say the capability is not configured.
         return value is not None and value is not False and value not in ("", [], {})
@@ -123,34 +146,48 @@ def _documents(value: object, what: str) -> Tuple[str, ...]:
     return tuple(documents)
 
 
+def _path(value: object, what: str) -> Tuple[str, ...]:
+    path = tuple(_text(value, what, 200).split("."))
+    if len(path) > MAX_PATH_SEGMENTS or not all(_SEGMENT.match(segment) for segment in path):
+        raise ProductReferenceError(
+            f"{what} must be at most {MAX_PATH_SEGMENTS} names joined by dots."
+        )
+    return path
+
+
 def _capability(value: object, what: str) -> Capability:
     if not is_json_object(value):
         raise ProductReferenceError(f"{what} must be an object.")
     _keys(value, _CAPABILITY_KEYS, what)
     capability_id = _identifier(value.get("id"), f"{what}.id")
-    path = tuple(_text(value.get("property"), f"{what}.property", 200).split("."))
-    if len(path) > MAX_PATH_SEGMENTS or not all(_SEGMENT.match(segment) for segment in path):
-        raise ProductReferenceError(
-            f"{what}.property must be at most {MAX_PATH_SEGMENTS} names joined by dots."
-        )
     when: object = value.get("when", WHEN_PRESENT)
     equals: Optional[object] = None
+    at_least = 0
     kind = WHEN_PRESENT
-    if is_json_object(when):
+    if is_json_object(when) and set(when) == {WHEN_AT_LEAST}:
+        lowest: object = when[WHEN_AT_LEAST]
+        if type(lowest) is not int:
+            raise ProductReferenceError(f"{what}.when.{WHEN_AT_LEAST} must be a whole number.")
+        at_least, kind = lowest, WHEN_AT_LEAST
+    elif is_json_object(when):
         if set(when) != {WHEN_EQUALS} or not isinstance(when[WHEN_EQUALS], (str, bool, int)):
             raise ProductReferenceError(
-                f"{what}.when must be 'present' or an object with 'equals' and a text, "
-                "a number or true or false."
+                f"{what}.when must be 'present', an object with 'equals' and a text, a number "
+                "or true or false, or one with 'atLeast' and a whole number."
             )
         equals, kind = when[WHEN_EQUALS], WHEN_EQUALS
     elif when != WHEN_PRESENT:
-        raise ProductReferenceError(f"{what}.when must be 'present' or an object with 'equals'.")
+        raise ProductReferenceError(
+            f"{what}.when must be 'present' or an object with 'equals' or 'atLeast'."
+        )
     return Capability(
         capability_id=capability_id,
         name=_text(value.get("name"), f"{what}.name", MAX_NAME_LENGTH),
         description=_text(value.get("description"), f"{what}.description", MAX_DESCRIPTION_LENGTH),
-        path=path,
+        path=_path(value.get("property"), f"{what}.property"),
+        or_path=(_path(value["orProperty"], f"{what}.orProperty") if "orProperty" in value else ()),
         equals=equals,
+        at_least=at_least,
         when=kind,
     )
 
@@ -198,21 +235,32 @@ class CapabilityLibrary:
     def get(self, product_id: str) -> Optional[ProductReference]:
         return self.products.get(product_id)
 
-    def observe(
+    def stated(
         self,
         source: str,
         resource_type: str,
-        properties: object,
+        document: object,
         kind: Optional[str] = None,
-    ) -> Optional[List[str]]:
-        """The IDs of the capabilities ``properties`` shows in use, in the library's
-        order, for a resource of a product the library describes; None for any
-        other resource, which carries no word on capabilities at all."""
+        told: Optional[Callable[[Tuple[str, ...]], bool]] = None,
+    ) -> Dict[str, List[str]]:
+        """The fields a resource states its capabilities by: the IDs in use and
+        the IDs looked for, each in the library's order. Nothing for a product the
+        library does not describe, and nothing where ``document`` holds nothing: a
+        document that was not read shows no capability in use and none missing.
+        ``told`` says whether the reader can be given a property, where it is not
+        given the document itself: one it cannot be given was not looked for."""
         reference = self._reference(source, resource_type, kind)
-        if reference is None:
-            return None
-        document: Mapping[str, Any] = properties if is_json_object(properties) else {}
-        return [c.capability_id for c in reference.capabilities if c.in_use(document)]
+        if reference is None or not is_json_object(document) or not document:
+            return {}
+        looked_for = [
+            c for c in reference.capabilities if told is None or all(told(p) for p in c.paths)
+        ]
+        if not looked_for:
+            return {}
+        return {
+            CAPABILITIES_FIELD: [c.capability_id for c in looked_for if c.in_use(document)],
+            LOOKED_FOR_FIELD: [c.capability_id for c in looked_for],
+        }
 
     def defined(
         self, source: str, resource_type: str, kind: Optional[str] = None
@@ -243,6 +291,19 @@ class CapabilityLibrary:
 
 
 EMPTY_LIBRARY = CapabilityLibrary({})
+
+
+def stated_capabilities(record: Mapping[str, Any]) -> Dict[str, List[str]]:
+    """The two capability fields of a fetched record, for its node; nothing for a
+    record on which no capability was looked for."""
+    in_use: object = record.get(CAPABILITIES_FIELD)
+    looked_for: object = record.get(LOOKED_FOR_FIELD)
+    if not is_json_array(in_use) or not is_json_array(looked_for):
+        return {}
+    return {
+        CAPABILITIES_FIELD: [str(name) for name in in_use],
+        LOOKED_FOR_FIELD: [str(name) for name in looked_for],
+    }
 
 
 def _read(path: Path) -> object:

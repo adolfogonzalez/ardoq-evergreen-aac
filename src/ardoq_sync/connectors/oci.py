@@ -1,7 +1,8 @@
 import hashlib
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD, stated_capabilities
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
     active_placement,
@@ -17,7 +18,7 @@ from ardoq_sync.connectors.cloud_network_oci import (
     oci_interface_owners,
     oci_network_leaves,
 )
-from ardoq_sync.connectors.estate_reads import CloudEstateReads
+from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
     SYSTEM_TAGS_FIELD,
@@ -32,6 +33,7 @@ from ardoq_sync.connectors.network_exposure_sources import (
     oci_owner,
     oci_owners,
 )
+from ardoq_sync.connectors.oci_buckets import OciBuckets
 from ardoq_sync.connectors.oci_connections import (
     ANSWER_SECONDS,
     CONNECT_SECONDS,
@@ -70,7 +72,7 @@ DEPTH_RESOURCE = 2
 MAX_PAGES = 1000
 
 
-class OCIConnector(CloudEstateReads, FindingsReader):
+class OCIConnector(CloudEstateReads, CapabilityReads, FindingsReader):
     """Connector for Oracle Cloud Infrastructure via the Resource Search API."""
 
     def __init__(
@@ -96,8 +98,14 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         # The Networking and DNS clients that complete what the search leaves
         # out of the network, built only with the model's flag on (ADR 0060).
         self.network_clients: Dict[str, Any] = {}
+        # Whether the last read left a resource the product reference library
+        # describes unread for a reason that may pass (ADR 0050).
+        self.capabilities_unread = False
         # The Database API, for what the search says nothing of (ADR 0087).
         self.database_client: Any = None
+        # The Object Storage API, for the capabilities of a bucket, made while the
+        # product reference library describes one (ADR 0090).
+        self.bucket_client: Any = None
         # The Container Engine API, for the address of a Kubernetes cluster, made
         # while clusters are linked to the cloud (ADR 0052).
         self.cluster_client: Any = None
@@ -108,6 +116,10 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         # are on (ADR 0062).
         self.messaging_client: Any = None
 
+    def unloaded_inputs(self) -> Tuple[str, ...]:
+        unread = (CAPABILITIES_FIELD,) if self.capabilities_unread else ()
+        return (*super().unloaded_inputs(), *unread)
+
     def close(self) -> None:
         try:
             for client in (
@@ -115,6 +127,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                 *self.network_clients.values(),
                 self.messaging_client,
                 self.database_client,
+                self.bucket_client,
                 self.cluster_client,
                 *(self.flow_log_reader.clients if self.flow_log_reader is not None else ()),
             ):
@@ -174,6 +187,9 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         database = getattr(getattr(oci, "database", None), "DatabaseClient", None)
         if callable(database):
             connector.database_client = database(config=oci_config, signer=signer)
+        storage = getattr(getattr(oci, "object_storage", None), "ObjectStorageClient", None)
+        if OciBuckets.wanted(connector.capability_library()) and callable(storage):
+            connector.bucket_client = storage(config=oci_config, signer=signer)
         engine = getattr(getattr(oci, "container_engine", None), "ContainerEngineClient", None)
         if links_on(flags) and callable(engine):
             connector.cluster_client = engine(config=oci_config, signer=signer)
@@ -253,6 +269,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
     def fetch_data(self) -> List[Dict[str, Any]]:
         # No name an earlier read said a release cut inside a word (ADR 0068).
         self._state(former_names={})
+        self.capabilities_unread = False
         if self.client is None or StructuredSearchDetails is None:
             self._log.warning("OCI Search client not available - skipping OCI fetch.")
             return []
@@ -335,12 +352,22 @@ class OCIConnector(CloudEstateReads, FindingsReader):
 
     def _add_details(self, results: List[Dict[str, Any]]) -> None:
         """Adds to each record what OCI states of its resilience and its host
-        name, for the types that state one (ADR 0087)."""
-        found = oci_details.OciDetails(
-            self._additional_fields, self.database_client, self.cluster_client, self._log
-        ).read(_compartments(results))
+        name, for the types that state one (ADR 0087), and the capabilities the
+        product reference library looks for (ADR 0090)."""
+        library = self.capability_library()
+        details = oci_details.OciDetails(
+            self._additional_fields, self.database_client, self.cluster_client, self._log, library
+        )
+        found = details.read(_compartments(results))
+        self.capabilities_unread = details.unread_for_now
+        buckets: Dict[str, Dict[str, List[str]]] = {}
+        if self.bucket_client is not None:
+            reader = OciBuckets(self.bucket_client, library, self._log)
+            buckets = reader.read(results)
+            self.capabilities_unread = self.capabilities_unread or reader.unread_for_now
         for record in results:
-            record.update(found.get(str(record.get("identifier")), {}))
+            ocid = str(record.get("identifier"))
+            record.update({**found.get(ocid, {}), **buckets.get(ocid, {})})
 
     def _add_messaging(self, results: List[Dict[str, Any]]) -> None:
         """Says on each stream what the Streaming service says of it, and adds
@@ -586,6 +613,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             ):
                 if resource.get(name):
                     extra[name] = resource[name]
+            extra.update(stated_capabilities(resource))
             stamp_dog_tag_fields(extra, *oci_tags.dog_tag_sources(extra["tags"], defined))
             if placement:
                 extra.update(active_placement.oci(resource, self.region))

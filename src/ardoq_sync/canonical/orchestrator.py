@@ -83,6 +83,7 @@ from ardoq_sync.canonical.layout import (
 from ardoq_sync.canonical.masking_agreement import SyncMasking
 from ardoq_sync.canonical.messaging_views import MessagingViews
 from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
+from ardoq_sync.canonical.scorecard_capability_views import ScorecardCapabilityViews
 from ardoq_sync.canonical.security_findings_views import SecurityFindingsViews
 from ardoq_sync.canonical.settings import CanonicalSettings
 from ardoq_sync.canonical.site_rotation import SiteRotationLedger
@@ -645,6 +646,7 @@ def canonical_orchestrator(
                 # and before the review coverage, which reads them.
                 ArchitectureFindingsViews(catalog, schemas),
                 ArchitectureDecisionsViews(catalog, schemas),
+                ScorecardCapabilityViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas, settings.publishes_to_ardoq),
                 DesignConsistencyViews(catalog, schemas),
                 EntityRecordsViews(catalog, schemas),

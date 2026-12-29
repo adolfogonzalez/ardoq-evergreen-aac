@@ -25,6 +25,7 @@ from ardoq_sync.architecture import (
 )
 from ardoq_sync.architecture.ardoq_blueprint import build_blueprint
 from ardoq_sync.architecture.product_capabilities import (
+    CAPABILITIES_FIELD,
     EMPTY_LIBRARY,
     CapabilityLibrary,
     load_library,
@@ -1000,9 +1001,9 @@ class TestPackagedRulesOnWhatConnectorsWrite(unittest.TestCase):
     def test_a_capability_is_judged_only_where_the_library_describes_it(self) -> None:
         logging_rule = packaged("SEC-06")
         full = described_by(library())
-        observed = library().observe(
+        observed = library().stated(
             "AWS", "AWS-S3-Bucket", {"LoggingConfiguration": {"DestinationBucketName": "logs"}}
-        )
+        )["product_capabilities"]
         self.assertEqual(observed, ["access-logging"])
         self.assertIs(logging_rule.judge(self.bucket(observed), full), True)
         # Described and not in use: a failure, and an empty list is not a blank.
@@ -1015,6 +1016,30 @@ class TestPackagedRulesOnWhatConnectorsWrite(unittest.TestCase):
         self.assertIsNone(logging_rule.judge(self.bucket([])))
         self.assertIsNone(logging_rule.judge(self.bucket([]), described_by(EMPTY_LIBRARY)))
 
+    def test_the_storage_rules_judge_the_buckets_of_the_clouds_that_settle_them(self) -> None:
+        aws, google, oracle = "AWS-S3-Bucket", "storage.googleapis.com/Bucket", "Bucket"
+        sources = {aws: "AWS", google: "GCP", oracle: "OCI"}
+        described = described_by(library())
+        for rule_id, judged in {
+            "REL-02": {aws, google, oracle},
+            "REL-03": {aws, oracle},
+            "SEC-02": {aws},
+            "SEC-03": {aws, oracle},
+            "SEC-06": {aws},
+            "COST-02": {aws, google, oracle},
+        }.items():
+            rule = packaged(rule_id)
+            for kind, source in sources.items():
+                with self.subTest(rule=rule_id, kind=kind):
+                    known = library().defined(source, kind)
+                    assert known is not None
+                    without = resource("b", source, kind, product_capabilities=[])
+                    held = resource("b", source, kind, product_capabilities=sorted(known))
+                    wanted = (False, True) if kind in judged else (None, None)
+                    self.assertEqual(
+                        (rule.judge(without, described), rule.judge(held, described)), wanted
+                    )
+
     def test_a_capability_the_operators_library_leaves_out_is_not_assessed(self) -> None:
         products = dict(library().products)
         bucket = products["product-aws-s3-bucket"]
@@ -1023,7 +1048,7 @@ class TestPackagedRulesOnWhatConnectorsWrite(unittest.TestCase):
         products[bucket.product_id] = dataclasses.replace(bucket, capabilities=kept)
         partial = CapabilityLibrary(products)
         logs = {"LoggingConfiguration": {"DestinationBucketName": "logs"}}
-        observed = partial.observe("AWS", "AWS-S3-Bucket", logs)
+        observed = partial.stated("AWS", "AWS-S3-Bucket", logs)["product_capabilities"]
         self.assertEqual(observed, [])
         # The bucket does log; the library never looked, so nothing is said.
         self.assertIsNone(packaged("SEC-06").judge(self.bucket(observed), described_by(partial)))
@@ -1683,6 +1708,16 @@ class TestTheRun(ConfigSandbox):
         self.assertIn("ws-scorecards", self.pushed(mgr))
         self.assertEqual(mgr.state.withheld_this_run, set())
 
+    def test_a_bucket_that_could_not_be_read_for_now_leaves_the_scorecards_as_they_were(
+        self,
+    ) -> None:
+        # A storage rule would lose the bucket and pass on the ones that were read.
+        source = AlertStub([resource("vm", replicas=2)], name="OCI", workspace="ws-oci")
+        source.unloaded = (CAPABILITIES_FIELD,)
+        mgr = bare_manager([self.scorecards, source], self.flags)
+        self.withheld(mgr, f"OCI: {CAPABILITIES_FIELD}")
+        self.assertIn("ws-oci", self.pushed(mgr))
+
     def test_an_unreadable_rotation_view_leaves_the_scorecards_as_they_were(self) -> None:
         records = TreeStub([application_record()], name="ServiceNow", workspace="ws-sn")
         mgr = bare_manager([self.scorecards, records], self.flags)
@@ -1765,7 +1800,7 @@ class TestTheRun(ConfigSandbox):
         self.assertEqual(card.id, "scorecard-apm10001")
         self.assertEqual(card.extra_fields["scorecard_resources"], 1)
         self.assertIn("ArchitectureScorecard", mgr.state.pushed_trees)
-        # Kept as it was read, and not copied for the canonical model.
+        # Kept as it was read, and copied for the curated data as a statement.
         written = [
             call.args[0] for call in as_mock(mgr.state.store.write_source_raw).call_args_list
         ]
@@ -1773,7 +1808,9 @@ class TestTheRun(ConfigSandbox):
         mgr.state.canonical = MagicMock()
         with patch.object(mgr.handoff, "keep_canonical") as keep:
             mgr.trees.push_model_trees()
-        self.assertEqual([call.args[0] for call in keep.call_args_list], ["Azure"])
+        self.assertEqual(
+            [call.args[0] for call in keep.call_args_list], ["Azure", "ArchitectureScorecard"]
+        )
 
     def test_a_source_that_failed_leaves_the_scorecards_as_they_were(self) -> None:
         failed = self.cloud(APIError("Azure Fetch Failed: denied"))

@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-gcp-cloud-sql-instance",
+    "documents": [
+      "https://docs.cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances"
+    ],
+    "capabilities": [
+      {
+        "id": "high-availability",
+        "name": "High Availability",
+        "description": "Keeps a standby in another zone of the region, which takes over when the zone fails.",
+        "property": "settings.availabilityType",
+        "when": {"equals": "REGIONAL"}
+      },
+      {
+        "id": "automated-backup",
+        "name": "Automated Backups",
+        "description": "Backs the instance up each day.",
+        "property": "settings.backupConfiguration.enabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "point-in-time-recovery",
+        "name": "Point-in-Time Recovery",
+        "description": "Restores the instance to a moment between two backups. A MySQL instance shows it by its binary log.",
+        "property": "settings.backupConfiguration.pointInTimeRecoveryEnabled",
+        "orProperty": "settings.backupConfiguration.binaryLogEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "deletion-protection",
+        "name": "Deletion Protection",
+        "description": "Refuses to delete the instance until the protection is taken off.",
+        "property": "settings.deletionProtectionEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "private-network",
+        "name": "Private Network",
+        "description": "Gives the instance an address in a network of its owner.",
+        "property": "settings.ipConfiguration.privateNetwork"
+      },
+      {
+        "id": "customer-managed-key",
+        "name": "Customer-Managed Key",
+        "description": "Encrypts the instance at rest with a Cloud KMS key its owner names.",
+        "property": "diskEncryptionConfiguration.kmsKeyName"
+      }
+    ]
+  }
+}

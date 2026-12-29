@@ -57,6 +57,9 @@ TRAIT_MACHINE_DISCOVERY = "machine_discovery"
 TRAIT_DRAWING = "drawing"
 # Its records are work on the estate, not part of it.
 TRAIT_WORK = "work"
+# Its records say something of an application and are not part of the estate: a
+# score, a rule failed. None is matched, and none is related to anything (ADR 0090).
+TRAIT_STATEMENT = "statement"
 TRAITS: Tuple[str, ...] = (
     TRAIT_CLOUD,
     TRAIT_RUNTIME,
@@ -64,18 +67,20 @@ TRAITS: Tuple[str, ...] = (
     TRAIT_MACHINE_DISCOVERY,
     TRAIT_DRAWING,
     TRAIT_WORK,
+    TRAIT_STATEMENT,
 )
 # The traits that are read with a provider token.
 _PROVIDER_TRAITS: FrozenSet[str] = frozenset(
     {TRAIT_RUNTIME, TRAIT_CMDB_NAMED, TRAIT_MACHINE_DISCOVERY}
 )
 # A source that is not part of the estate has no other trait.
-_APART_TRAITS: FrozenSet[str] = frozenset({TRAIT_DRAWING, TRAIT_WORK})
+_APART_TRAITS: FrozenSet[str] = frozenset({TRAIT_DRAWING, TRAIT_WORK, TRAIT_STATEMENT})
 # The trait every source of a kind has, and only a source of that kind.
 _KIND_TRAITS: Mapping[str, str] = {
     "cloud": TRAIT_RUNTIME,
     "diagramming": TRAIT_DRAWING,
     "work_management": TRAIT_WORK,
+    "architecture_scoring": TRAIT_STATEMENT,
 }
 
 # When a source's tree is pushed, relative to the others. The tree stage pushes
@@ -433,7 +438,7 @@ SOURCES: Tuple[Source, ...] = (
         "Architecture Scorecards",
         "architecture_scoring",
         "connector.architecture_scorecard.enabled",
-        canonical=False,
+        traits=(TRAIT_STATEMENT,),
         stage=STAGE_SCORECARDS,
     ),
     Source(
@@ -575,7 +580,8 @@ def _check_traits(source: Source) -> None:
         )
     if traits & _APART_TRAITS and len(traits) > 1:
         raise SourceDescriptorError(
-            f"Source {source.name}: a {TRAIT_DRAWING} or {TRAIT_WORK} source has no other trait."
+            f"Source {source.name}: a {TRAIT_DRAWING}, {TRAIT_WORK} or {TRAIT_STATEMENT} "
+            "source has no other trait."
         )
     for kind, trait in _KIND_TRAITS.items():
         if (source.kind == kind) != (trait in traits):

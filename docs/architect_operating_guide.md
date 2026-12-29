@@ -737,7 +737,7 @@ model derives the class from the entity class (`ENTITY_CLASS_CSDM` in
 | `terraform_cloud` | `TerraformOrganization` (0, default type `Terraform Organization`); `TerraformProject` (1, `Terraform Project`) and `TerraformModule` (1, `Terraform Module`); `TerraformWorkspace` (2, `Terraform Workspace`); `TerraformResource` (3, `Terraform Managed Resource`) | None: infrastructure as code describes how the estate is managed and is not a CSDM class |
 | `identity` | `EntraTenant` (0, default type `Identity Tenant`); `EntraApplication` (1, `App Registration`); `EntraServicePrincipal` (2 beneath its registration, 1 otherwise, `Service Principal`); `EntraManagedIdentity` (1, `Managed Identity`), `EntraApi` (1, `Protected API`) and `EntraConditionalAccessPolicy` (1, `Conditional Access Policy`); `AwsIamAccount` (0, `Identity Tenant`), `AwsIamRole` (1, `IAM Role`) and `AwsIamUser` (1, `IAM User`); from Google Cloud, `GcpIdentityProject` (0, `Identity Project`), `GcpServiceAccount` and `GcpExternalServiceAccount` (1, `Service Account`) and `GcpServiceAccountKey` (2, `Service Account Key`) | None: an identity is not a CSDM class; it names its application by the dog-tag, a managed identity its Azure resource by `Entra_Azure_Resource_ID`; an AWS resource names the role it runs as in `Runs_As_Identity`, and a Google Cloud resource the account it runs as in `GCP_Service_Account` |
 | `product_reference` | `ProductVendor` (0, default type `Vendor`); `ReferenceProduct` (1, `Reference Product`); `ProductCapability` (2, `Product Capability`) | None: the reference is not in the canonical model, which holds the instances it is built from |
-| `architecture_scorecard` | `ScorecardSet` (0, default type `Scorecard Set`); `ApplicationScorecard` (1, `Application Scorecard`); `ScorecardFinding` (2, `Scorecard Finding`) | None: a scorecard is a statement about an application, not a part of the estate, so it is not in the canonical model. Its rows are in the read model, in `v_architecture_scorecards` and `v_architecture_scorecard_findings` |
+| `architecture_scorecard` | `ScorecardSet` (0, default type `Scorecard Set`); `ApplicationScorecard` (1, `Application Scorecard`); `ScorecardFinding` (2, `Scorecard Finding`) | None: a scorecard is a statement about an application, not a part of the estate. In the canonical model it has a class of its own, `ARCHITECTURE_SCORECARD`, and is matched, related and counted with nothing (ADR 0090). Read it in the Gold views `vw_application_scorecards_current` and `vw_application_scorecard_findings_current`, or in the read model, in `v_architecture_scorecards` and `v_architecture_scorecard_findings` |
 | `servicenow` | The CSDM classes, by `TYPE_REGISTRY` keys `ServiceNow_<resource type>_2`: `BusinessApplication`, `TechnologyProduct`, `BusinessServiceOffering`, `TechnicalServiceOffering` and each CI class (`cmdb_ci_business_capability`, `cmdb_ci_information_object`, `cmdb_ci_sdlc_component`, `cmdb_ci_service_discovered`, `cmdb_ci_service_auto`, `cmdb_ci_service_technical`, `cmdb_ci_service_business`, `cmdb_ci_vm_instance`, `cmdb_ci_server`, `cmdb_ci_linux_server`, `cmdb_ci_win_server`, `cmdb_ci_db_instance`, `cmdb_ci_storage_volume`, `cmdb_ci_appl`); with HAM or SAM on, `HardwareProductModel`, `HardwareAsset` (an asset that names no CI read in the run), `SoftwareEntitlement` and `SaaSSubscription` (ADR 0032); with the business architecture on, `ValueStream` and `ValueStreamStage` (ADR 0046) | Its own, from `SERVICENOW_CLASS_CSDM` |
 
 Every workspace that receives a tree also needs `ARDOQ_COMPONENT_TYPE_ID` and
@@ -763,7 +763,7 @@ write, for each workspace, the fields each component type should hold.
 | Cost | `TBM_Cost_Pool`, `TBM_Tower`, `TBM_Sub_Tower`, `Cost_Center`, `TBM_Service_Category`, `TBM_Actual_Cost`, `TBM_Budget_Cost`, `TBM_Currency`, `TBM_Fiscal_Period` |
 | Architecture | `C4_Level`, `Technologies`, `Reference_Pattern_ID`, `Pattern_Role`, `Resiliency_Compliance_Status`, `Resiliency_Score`, `RTO_Minutes`, `Pattern_Version`, `Pattern_Category`, `Pattern_Cardinality`, `Allowed_C4_Levels`, `Allowed_Technologies`, `NFR_Tier`, `NFR_RTO_Minutes`, `NFR_RPO_Minutes`, `NFR_Multi_Zone`, `Policy_Violation_Count`, `Policy_Violations` |
 | Technology catalogue | `Technology_Status`, `Technology_CPE`, `Technology_Replacement`, `Technology_Owner`, `Technology_Catalog_Status`, `Technology_Product`, `Technology_Product_ID`, `Technology_Category`, `Technology_Vendor` |
-| Product reference (ADR 0037) | `Reference_Level`, `Instance_Count`, `Sample_Instances`, `Instance_Regions`, `Application_Count`, `Reference_Documents`, `Capabilities_Observed_Instances`, `Capability_In_Use` (checkbox), `Instances_In_Use`, `Instances_Observed`, `Source_Property`, and on an AWS or Azure resource `Product_Capabilities` |
+| Product reference (ADR 0037) | `Reference_Level`, `Instance_Count`, `Sample_Instances`, `Instance_Regions`, `Application_Count`, `Reference_Documents`, `Capabilities_Observed_Instances`, `Capability_In_Use` (checkbox), `Instances_In_Use`, `Instances_Observed`, `Source_Property`, and on a resource of AWS, Azure, Google Cloud, Oracle Cloud or VMware whose product the library describes `Product_Capabilities` |
 | Infrastructure as code (ADR 0042) | On HCP Terraform components: `Terraform_Version`, `Terraform_Execution_Mode`, `Terraform_State_Read` (checkbox), `Terraform_Resource_Type`, `Cloud_Provider`, `Cloud_Link_Status`, `Cloud_Resource_Name`. On AWS, Azure, Google Cloud and OCI resources: `Managed_By_Code`, `Terraform_Workspace`, `Terraform_Address` |
 | Terraform workspace health (ADR 0043) | On an HCP Terraform workspace: `Terraform_Drift_Status`, `Terraform_Resources_Drifted`, `Terraform_Checks_Failed`, `Terraform_Last_Run_Status`, `Terraform_Last_Applied` (date), `Terraform_Modules`, `Terraform_Providers`, `Terraform_Module_Status`, `Terraform_Triggered_By`, `Terraform_State_Read_By`. On a registry module: `Terraform_Latest_Version`, `Terraform_Versions_In_Use`, `Terraform_Workspaces_Behind` |
 | Data stores (ADR 0051) | On a data store: `Data_Store_Kind`, `Data_Classification_Level`, `Data_Classification_Origin`, `Data_Owner_Status`, `Data_Region`, `Data_Secondary_Region`, `Data_Residency`, `Data_Attention`, `Data_Governance_Gaps`, `Data_Application_Spread`, `Data_Cross_Border_Flows`. On what holds data stores: `Highest_Data_Classification`, `Data_Store_Count` (number), `Data_Stores_Not_Classified` (number), `Data_Jurisdictions`, `Data_Residency_Spread`. On a Databricks schema: `Data_Lineage_Status`, `Data_Lineage_Upstream`, `Data_Lineage_Downstream`. All only with `feature.data_architecture.enabled` on |
@@ -1372,6 +1372,9 @@ coverage first: it says which of the other answers the data can give.
 | Was the policy engine or the drift comparison run at all? | `vw_architecture_evaluations_current` | Two rows, always. `Not read` with `evaluation_reason` means nothing can be said of any application for that engine: it is never a clean result. `findings_in_evidence` above `findings_listed` means the list was cut. `evaluation_scope` names the rules that were not applied and says how many bindings of the design were compared; `rules_applied` of zero is a policy that asked nothing |
 | Which running resource does a finding name? | `vw_architecture_finding_resources_current` | The resource as the evidence names it and, where a cloud record carries its ID, that entity, with `declared_value` and `observed_value` where a value differs. A resource no design declares has `finding_kind` `shadow` |
 | Which decisions govern it? | `vw_application_decisions_current` | Filter on `application_key`. `decision_tie` says whether a decision governs the application, a part of it, or a capability, product or other thing it is related to (`governed_name` names the first two kinds). `decision_state` is that of the approved version, or of the newest where none is approved; `newer_version` says that a change is under way. `Not reported` is never approved. A decision is opened in ServiceNow by `decision_address`, or read in the design's repository by `decision_file`. No row is no finding of none: read the area `decisions` first |
+| How did it score, and on how much? | `vw_application_scorecards_current` | One row an application, with the scores the scorecard in Ardoq shows. An empty score is not assessed and never zero; `waf_pillars_not_assessed` names those pillars, and `assessed_percent` says how much of the rules could be judged. No row: read the area `scorecard` of the coverage. It is evidence, never an approval |
+| Which scorecard rules does it fail? | `vw_application_scorecard_findings_current` | One row a rule: `failing_resources` of `assessed_resources`, up to ten names in `failing_sample` and what to change in `remediation` |
+| What are its products set up to do? | `vw_application_product_capabilities_current` | One row for each cloud, kind of resource and capability: `In use`, `Partly in use` or `Not in use`, with up to twenty resources that do not use it in `resources_without`. `Not looked for` counts resources nobody read the settings of: never read it as `Not in use`. A policy above a resource may enforce what its own settings do not show |
 
 The policy and drift findings have no flag and no setting (ADR 0079): a run
 with the canonical data model on stages what its policy evaluation signed and
@@ -1433,7 +1436,7 @@ the MCP tool `get_application_review_pack`, with the number of the
 application's ServiceNow business application as the key. Read it in this
 order:
 
-1. `summary`: the eleven areas of `review_coverage` say which of the parts
+1. `summary`: the thirteen areas of `review_coverage` say which of the parts
    below the data answers. An area that is `Not read` or `Not reported` is
    a gap in the data and never a finding of none. The areas `policy findings`
    and `drift findings` (ADR 0079) say `Not read` when the policy engine or
@@ -1446,7 +1449,9 @@ order:
    `Not read`. A change to a bound element since the comparison is not seen
    until the next one. The area `decisions` (ADR 0084) is `Not read` until
    ServiceNow's decisions are, and `Partly answered` where only the design holds
-   one.
+   one. The area `scorecard` (ADR 0090) is `Not read` where the newest run did not
+   score, and `product capabilities` is `Not reported` where no library says what
+   to look for.
 2. `composition`, `infrastructure`, `data_flows`, `impact` and `findings`:
    each section is the rows of one view, with the view's own columns. The
    section names the columns that say a row's basis, its source and the
@@ -1470,11 +1475,9 @@ order:
    over many rows is asked once and says how many. Change what
    is asked there.
 4. `cut`, `withheld` and `not_in_pack`: what the answer left out. A section
-   holds 50 rows unless `section_limit` asks for up to 200; the ten
-   sections that say what may be vulnerable where need `intel.read`; the
-   policy violations and drift findings are read with their own tools,
-   because nothing ties one to an application by IDs, and an empty
-   findings part says nothing of them.
+   holds 50 rows unless `section_limit` asks for up to 200; the thirteen
+   sections that say what may be vulnerable where need `intel.read`; and a
+   scorecard whose key no application holds is only in the views.
 
 The pack approves nothing and scores nothing: the decision is the board's.
 

@@ -207,3 +207,10 @@ under the same switch, `feature.site_rotation_attestation.enabled`.
 - [OCI Resource Search](https://docs.oracle.com/en-us/iaas/Content/Search/Concepts/queryoverview.htm)
 - [OCI Container Engine clusters](https://docs.oracle.com/en-us/iaas/api/#/en/containerengine/latest/ClusterSummary/)
 - [OCI Autonomous Database](https://docs.oracle.com/en-us/iaas/api/#/en/database/latest/AutonomousDatabaseSummary/)
+
+## Note, 2026-12-29: the one exception is closed
+
+Google Cloud and Oracle Cloud now state the capabilities of their buckets and
+managed databases ([ADR 0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md)).
+Nothing is read of some clouds alone any more. The capabilities of an Oracle bucket
+take one more read-only statement, `read buckets in tenancy`.

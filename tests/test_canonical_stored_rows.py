@@ -424,6 +424,9 @@ class TestTheDeclaredList(unittest.TestCase):
                     "evaluation_reason": older,
                 },
                 "vw_application_decisions_current": {},
+                "vw_application_scorecards_current": {},
+                "vw_application_scorecard_findings_current": {},
+                "vw_application_product_capabilities_current": {},
                 "vw_application_recovery_objectives_current": {},
                 "vw_unattributed_resources_current": {"application_link": "'Not read'"},
                 "vw_application_review_coverage_current": {

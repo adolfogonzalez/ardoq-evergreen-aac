@@ -116,6 +116,12 @@ _OWNER_CLASSES: Mapping[str, Tuple[str, ...]] = {
     TRMP: (classes.TECHNOLOGY_PRODUCT, classes.AI_PRODUCT_MODEL),
 }
 ARCHITECTURE_TOKEN = SOURCE_TABLE_TOKENS["ArchitectureAsCode"]
+# The sources whose records state relationships. A scorecard names the application
+# it scores and neither supports it nor contains anything: related to it, it would
+# count as a thing the application rests on (ADR 0090).
+RELATED_TOKENS: Tuple[str, ...] = tuple(
+    token for token in SOURCE_TABLE_TOKENS.values() if token not in classes.STATEMENT_TOKENS
+)
 
 
 def _literals(values: Tuple[str, ...]) -> str:
@@ -216,11 +222,12 @@ def _links(token: str) -> str:
 
 
 def _tagged(kind: str) -> str:
-    """Every present record of every source with each well-formed key of ``kind`` its
-    dog-tag names, and its entity class; ServiceNow's owners of the kind excepted, and
-    the persons of a design, who neither realise nor support what they use (ADR 0083)."""
+    """Every present record of every source that states relationships, with each
+    well-formed key of ``kind`` its dog-tag names, and its entity class; ServiceNow's
+    owners of the kind excepted, and the persons of a design, who neither realise nor
+    support what they use (ADR 0083)."""
     selects: List[str] = []
-    for token in SOURCE_TABLE_TOKENS.values():
+    for token in RELATED_TOKENS:
         untagged = _OWNER_CLASSES[kind] if token == SERVICENOW_TOKEN else (classes.PERSON,)
         excluded = (
             f" AND {classes.class_sql(token)} NOT IN ({_literals(untagged)})"
@@ -263,9 +270,7 @@ def _dog_tag_links() -> str:
 
 
 def _relationship_merge() -> str:
-    links = " UNION ALL ".join(
-        [*(_links(token) for token in SOURCE_TABLE_TOKENS.values()), _dog_tag_links()]
-    )
+    links = " UNION ALL ".join([*(_links(token) for token in RELATED_TOKENS), _dog_tag_links()])
     asserted = (
         "SELECT a.enterprise_entity_id AS source_enterprise_entity_id, "  # noqa: S608
         "b.enterprise_entity_id AS target_enterprise_entity_id, l.relationship_type, "

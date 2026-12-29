@@ -22,6 +22,8 @@ MAX_PARENT_FAILURES = 3
 # Set on a listed resource whose own read answered with no properties: it is
 # gone since the listing, or its answer could not be read.
 DETAIL_UNREAD_KEY = "MessagingDetailUnread"
+# Set beside it where the answer was that the resource is no longer there.
+DETAIL_GONE_KEY = "DetailGone"
 
 
 @dataclass

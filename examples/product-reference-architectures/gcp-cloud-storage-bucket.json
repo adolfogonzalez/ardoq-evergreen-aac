@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-gcp-cloud-storage-bucket",
+    "documents": [
+      "https://docs.cloud.google.com/storage/docs/json_api/v1/buckets"
+    ],
+    "capabilities": [
+      {
+        "id": "versioning",
+        "name": "Versioning",
+        "description": "Keeps every version of an object, so an overwrite or a delete can be undone.",
+        "property": "versioning.enabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "lifecycle",
+        "name": "Lifecycle and Tiering",
+        "description": "Moves objects to a cheaper storage class, or deletes them, by rule.",
+        "property": "lifecycle.rule"
+      },
+      {
+        "id": "customer-managed-key",
+        "name": "Customer-Managed Key",
+        "description": "Encrypts new objects at rest with a Cloud KMS key the bucket names.",
+        "property": "encryption.defaultKmsKeyName"
+      },
+      {
+        "id": "uniform-access",
+        "name": "Uniform Bucket-Level Access",
+        "description": "Grants access by IAM alone, so no object holds an access list of its own.",
+        "property": "iamConfiguration.uniformBucketLevelAccess.enabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "public-access-block",
+        "name": "Public Access Prevention",
+        "description": "Refuses public access, enforced on the bucket itself. An organization policy can enforce it on a bucket that does not say so.",
+        "property": "iamConfiguration.publicAccessPrevention",
+        "when": {"equals": "enforced"}
+      },
+      {
+        "id": "retention-policy",
+        "name": "Retention Policy",
+        "description": "Keeps every object for a period in which it cannot be deleted or replaced.",
+        "property": "retentionPolicy"
+      },
+      {
+        "id": "access-logging",
+        "name": "Access Logging",
+        "description": "Writes a record of each request to the bucket the bucket names.",
+        "property": "logging.logBucket"
+      },
+      {
+        "id": "autoclass",
+        "name": "Autoclass",
+        "description": "Moves each object to the storage class that fits how often it is read.",
+        "property": "autoclass.enabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "static-website",
+        "name": "Static Website Hosting",
+        "description": "Serves the bucket's objects as a website.",
+        "property": "website"
+      }
+    ]
+  }
+}

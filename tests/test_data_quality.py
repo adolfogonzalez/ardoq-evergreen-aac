@@ -27,6 +27,7 @@ from ardoq_sync.canonical.bronze_silver import (
     clean_table,
     latest_source_batch_sql,
 )
+from ardoq_sync.canonical.classification import STATEMENT_TOKENS
 from ardoq_sync.canonical.data_quality import (
     BAND_COMPLETE,
     BAND_PARTIAL,
@@ -101,6 +102,7 @@ from ardoq_sync.sync.run_records import score_nodes
 
 RUN = "20261122T120000Z-0123abcd"
 SCHEMAS = CanonicalSchemas()
+SCORED_TOKENS = tuple(t for t in SOURCE_TABLE_TOKENS.values() if t not in STATEMENT_TOKENS)
 OWNER = {"Owner": "team@example.com"}
 CLASSIFIED = {"application_criticality": "TIER_1", "data_sensitivity": "Confidential"}
 
@@ -496,14 +498,17 @@ class TestGoldViews(unittest.TestCase):
         self.assertEqual(sorted(set(_QUOTED.findall(body)) - self.allowed()), [])
         self.assertNotIn("IDENTIFIER(", body)
         self.assertIsNone(re.search(r"(?<![\w:]):[a-z_]", body))
-        for token in SOURCE_TABLE_TOKENS.values():
+        # A source of statements about applications is no part of the estate.
+        for token in STATEMENT_TOKENS:
+            self.assertNotIn(clean_table("arch", SCHEMAS, token), body)
+        for token in SCORED_TOKENS:
             with self.subTest(token=token):
                 self.assertIn(attribute_extraction(token, "owner_email"), body)
                 self.assertIn(clean_table("arch", SCHEMAS, token), body)
 
     def test_consistency_and_accuracy_read_the_records_survivorship_reads(self) -> None:
         body = self.dimensions_body()
-        for token in SOURCE_TABLE_TOKENS.values():
+        for token in SCORED_TOKENS:
             source_name = TOKEN_SOURCES[token]
             with self.subTest(token=token):
                 expected_surv = (

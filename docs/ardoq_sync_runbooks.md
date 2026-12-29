@@ -1674,11 +1674,13 @@ name the view and the kind of the error. That view and the ones after it in
 `src/ardoq_sync/canonical/stored_views.py` serve the rows of the pass before.
 Where a view has a column that says how sure a row is, that column says `Not
 read` (`high_privilege` says `Not reported`), and the column with the reason,
-where there is one, names the run. Six views have no such column and say
+where there is one, names the run. Nine views have no such column and say
 nothing of the age of a row: `vw_data_flows_current`, `vw_hosting_current`,
 `vw_architecture_findings_current`, `vw_architecture_finding_resources_current`,
-`vw_application_decisions_current` and
-`vw_application_recovery_objectives_current`. Hold their `batch_id` or
+`vw_application_decisions_current`, `vw_application_recovery_objectives_current`,
+`vw_application_scorecards_current`,
+`vw_application_scorecard_findings_current` and
+`vw_application_product_capabilities_current`. Hold their `batch_id` or
 `last_seen_batch_id` against the newest batch. Fix the cause, most often a
 warehouse that stopped or a grant of the canonical identity on the Gold schema,
 and run Task 5 again: each table is replaced whole, so running it twice changes

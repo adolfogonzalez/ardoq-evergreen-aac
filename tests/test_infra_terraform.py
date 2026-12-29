@@ -59,6 +59,11 @@ from ardoq_sync.canonical.layout import EXECUTION_JOB, CanonicalSchemas
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
 from ardoq_sync.canonical.name_normalisation import NAME_NORMALISATION_VIEWS, VIEW_PORTFOLIO
 from ardoq_sync.canonical.orchestrator import CANONICAL_TASKS
+from ardoq_sync.canonical.scorecard_capability_views import (
+    SCORECARD_CAPABILITY_DETAIL_VIEWS,
+    SCORECARD_CAPABILITY_SHARED_VIEWS,
+    SCORECARD_CAPABILITY_VIEWS,
+)
 from ardoq_sync.canonical.security_findings_views import SECURITY_FINDINGS_VIEWS
 from ardoq_sync.canonical.settings import (
     CLIENT_ID_SETTING,
@@ -559,6 +564,9 @@ class CanonicalTerraformTest(unittest.TestCase):
                 # Each record by the ID of its source, which can hold an account
                 # or a host name, with the entity it is (ADR 0086).
                 *ENTITY_RECORDS_VIEWS,
+                # Each rule failed and each capability, with the names of the
+                # resources that lack a protection (ADR 0090).
+                *SCORECARD_CAPABILITY_DETAIL_VIEWS,
             },
         )
         open_to_consumers = set(re.findall(r'"(\w+)"', shared.group(1))) | set(ROTATION_VIEWS)
@@ -583,6 +591,9 @@ class CanonicalTerraformTest(unittest.TestCase):
         # A decision names no running resource and never says what it decides
         # (ADR 0084).
         self.assertLessEqual(set(ARCHITECTURE_DECISIONS_VIEWS), open_to_consumers)
+        # A scorecard names no resource (ADR 0090).
+        self.assertLessEqual(set(SCORECARD_CAPABILITY_SHARED_VIEWS), open_to_consumers)
+        self.assertFalse(set(SCORECARD_CAPABILITY_DETAIL_VIEWS) & open_to_consumers)
         self.assertEqual(
             open_to_consumers | restricted,
             set(GOLD_VIEWS)
@@ -600,7 +611,8 @@ class CanonicalTerraformTest(unittest.TestCase):
             | set(HOSTING_EXPOSURE_VIEWS)
             | set(IMPACT_COVERAGE_VIEWS)
             | set(ARCHITECTURE_FINDINGS_VIEWS)
-            | set(ARCHITECTURE_DECISIONS_VIEWS),
+            | set(ARCHITECTURE_DECISIONS_VIEWS)
+            | set(SCORECARD_CAPABILITY_VIEWS),
         )
         # The sync reads the portfolio view, and only that one, of the name views.
         self.assertIn(f"{{local.canonical_schemas.gold}}.{VIEW_PORTFOLIO}", databricks)

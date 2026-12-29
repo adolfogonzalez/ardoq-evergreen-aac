@@ -40,10 +40,12 @@ import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
 import _library_records as library_records
+import _scorecard_records as scorecard_records
 import _sqlbackends
 import duckdb
 from _live import have
 from _masked_warehouse import masking_functions
+from _scorecard_records import SCORES
 from _sqlbackends import (
     DATABRICKS,
     DUCKDB,
@@ -101,6 +103,7 @@ from ardoq_sync.api.core.querying import Filter, Op, Query, SortKey, parse_query
 from ardoq_sync.api.service import unity_catalog_data
 from ardoq_sync.api.service.unity_catalog_data import UnityCatalogData
 from ardoq_sync.architecture.ardoq_judgement import READINESS_VIEW
+from ardoq_sync.architecture.scorecard_fields import SCORE_FIELDS
 from ardoq_sync.canonical import (
     ai_governance,
     application_build_views,
@@ -126,6 +129,8 @@ from ardoq_sync.canonical import hosting_exposure_sql as hosting_sql
 from ardoq_sync.canonical import hosting_exposure_views as hosting_views
 from ardoq_sync.canonical import impact_coverage_views as impact_views
 from ardoq_sync.canonical import name_normalisation as name_views
+from ardoq_sync.canonical import scorecard_capability_sql as scorecard_sql
+from ardoq_sync.canonical import scorecard_capability_views as scorecard_views
 from ardoq_sync.canonical import security_findings_views as findings_views
 from ardoq_sync.canonical.ai_governance import VIEW_AI_GOVERNANCE_CURRENT
 from ardoq_sync.canonical.application_build_views import APPLICATION_BUILD_VIEWS
@@ -155,6 +160,8 @@ from ardoq_sync.canonical.hosting_exposure_views import HOSTING_EXPOSURE_VIEWS
 from ardoq_sync.canonical.identity_tables import CANONICAL_ENTITY_TABLE, HISTORY_TABLE
 from ardoq_sync.canonical.impact_coverage_views import IMPACT_COVERAGE_VIEWS
 from ardoq_sync.canonical.messaging_views import MESSAGING_VIEWS
+from ardoq_sync.canonical.scorecard_capability_sql import CAPABILITY_SOURCES
+from ardoq_sync.canonical.scorecard_capability_views import SCORECARD_CAPABILITY_VIEWS
 from ardoq_sync.canonical.site_rotation_views import (
     MAX_TEXT_LENGTH,
     ROTATION_VIEWS,
@@ -169,7 +176,13 @@ from ardoq_sync.canonical.survivorship import SurvivorshipPlan, sql_literal
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.entrio.portfolio import rows_from_view
 from ardoq_sync.hosting_exposure import rules as hosting_rules
-from ardoq_sync.impact_coverage.rules import AREA_DECISIONS, AREA_DRIFT, AREA_POLICY
+from ardoq_sync.impact_coverage.rules import (
+    AREA_CAPABILITIES,
+    AREA_DECISIONS,
+    AREA_DRIFT,
+    AREA_POLICY,
+    AREA_SCORECARD,
+)
 from ardoq_sync.masking.classification import load_classification
 from ardoq_sync.masking.pseudonyms import (
     KIND_COST,
@@ -235,6 +248,7 @@ JOB_VIEWS: Tuple[str, ...] = (
     *IMPACT_COVERAGE_VIEWS,
     *ARCHITECTURE_FINDINGS_VIEWS,
     *ARCHITECTURE_DECISIONS_VIEWS,
+    *SCORECARD_CAPABILITY_VIEWS,
     *DATA_QUALITY_VIEWS,
 )
 READ_MODEL_VIEWS: Tuple[str, ...] = (
@@ -1060,7 +1074,16 @@ class GoldViewCases(PublishedCases):
         }
         self.assertEqual(
             sorted(machines),
-            ["app-01", "db-01", "ord-db-01", "pay-web-01", "shop-vm-01", "vm-hosted", "web-01"],
+            [
+                "alpha-01",
+                "app-01",
+                "db-01",
+                "ord-db-01",
+                "pay-web-01",
+                "shop-vm-01",
+                "vm-hosted",
+                "web-01",
+            ],
         )
         self.assertEqual({row["batch_id"] for row in machines.values()}, {NEWEST})
         self.assertEqual(machines["web-01"]["vmware_dependency_status"], "Reported")
@@ -2749,6 +2772,9 @@ class GoldViewCases(PublishedCases):
                 AREA_DRIFT,
                 # And the decisions, of two sources (ADR 0084).
                 AREA_DECISIONS,
+                # And how each application scored and what its products do (ADR 0090).
+                AREA_SCORECARD,
+                AREA_CAPABILITIES,
             },
         )
 
@@ -2835,7 +2861,7 @@ class GoldViewCases(PublishedCases):
                 ledger=ledger,
             )
         }
-        self.assertEqual(len(coverage), 33)
+        self.assertEqual(len(coverage), 39)
         self.assertEqual(
             {key: row["coverage_status"] for key, row in coverage.items()},
             {
@@ -2853,6 +2879,10 @@ class GoldViewCases(PublishedCases):
                 ("Payments", AREA_POLICY): "Answered",
                 ("Payments", AREA_DRIFT): "Partly answered",
                 ("Payments", AREA_DECISIONS): "Answered",
+                # The scoring ran and scored nothing of it, and nobody looked
+                # for what its resources are set up to do (ADR 0090).
+                ("Payments", AREA_SCORECARD): "Not reported",
+                ("Payments", AREA_CAPABILITIES): "Not reported",
                 # No design holds Orders or Ledger, and the designs were read.
                 ("Orders", "composition"): "None found",
                 ("Orders", "technology"): "Not reported",
@@ -2867,6 +2897,8 @@ class GoldViewCases(PublishedCases):
                 ("Orders", AREA_POLICY): "Not reported",
                 ("Orders", AREA_DRIFT): "Partly answered",
                 ("Orders", AREA_DECISIONS): "None found",
+                ("Orders", AREA_SCORECARD): "Not reported",
+                ("Orders", AREA_CAPABILITIES): "Not reported",
                 ("Ledger", "composition"): "None found",
                 ("Ledger", "technology"): "Not reported",
                 ("Ledger", "infrastructure"): "Answered",
@@ -2879,6 +2911,8 @@ class GoldViewCases(PublishedCases):
                 ("Ledger", AREA_POLICY): "Not reported",
                 ("Ledger", AREA_DRIFT): "Not reported",
                 ("Ledger", AREA_DECISIONS): "None found",
+                ("Ledger", AREA_SCORECARD): "Not reported",
+                ("Ledger", AREA_CAPABILITIES): "Not reported",
             },
         )
 
@@ -2940,7 +2974,7 @@ class GoldViewCases(PublishedCases):
                 impact_views.VIEW_REVIEW_SOURCES_CURRENT, impact_views.REVIEW_SOURCES_COLUMNS
             )
         }
-        self.assertEqual(len(sources), 14)
+        self.assertEqual(len(sources), 15)
         # A source the rules name that never gave a batch has a row that says so.
         never = sources.pop("Databricks")
         self.assertEqual(
@@ -2966,8 +3000,8 @@ class GoldViewCases(PublishedCases):
                 if name in ("GCP", "OCI", "Collibra", "GitHub")
             },
             {
-                "GCP": (3, 2, 0),
-                "OCI": (3, 2, 0),
+                "GCP": (4, 3, 0),
+                "OCI": (4, 3, 0),
                 # A source that holds no running resource counts none.
                 "Collibra": (2, None, None),
                 # Five of the build cases and five of the libraries.
@@ -3207,6 +3241,83 @@ class GoldViewCases(PublishedCases):
                 "APM00775": ([], ["a record of the application in ServiceNow"], []),
             },
         )
+
+    def test_a_scorecard_and_the_capabilities_are_read_as_the_run_made_them(self) -> None:
+        """The scorecard of each application with an empty score left empty, the
+        rules it fails, and what its products do on every cloud, one nobody
+        looked at never said to lack anything (ADR 0090)."""
+
+        def whole(value: object) -> Optional[int]:
+            return None if value is None else int(float(str(value)))
+
+        made = {node.id: node for node in scorecard_records.estate()[SCORES]}
+        cards = {
+            str(row["application_key"]): row
+            for row in self.gold(
+                scorecard_sql.VIEW_APPLICATION_SCORECARDS_CURRENT,
+                scorecard_views.SCORECARDS_COLUMNS,
+            )
+        }
+        keys = {scorecard_records.KEYS[name] for name in ("Alpha", "Beta", "Gamma")}
+        self.assertEqual(set(cards), {*keys, scorecard_records.STRAY_KEY})
+        for key, row in cards.items():
+            fields = made[f"scorecard-{key.lower()}"].extra_fields
+            with self.subTest(key=key):
+                self.assertEqual(
+                    {name: whole(row[name]) for name in SCORE_FIELDS},
+                    {name: fields.get(name) for name in SCORE_FIELDS},
+                )
+                self.assertEqual(
+                    json.loads(str(row["waf_pillars_not_assessed"])),
+                    fields["waf_pillars_not_assessed"],
+                )
+                tied = key in keys
+                self.assertEqual(row["application_enterprise_entity_id"] is not None, tied)
+                self.assertEqual(
+                    row["scorecard_tie"], scorecard_sql.TIED if tied else scorecard_sql.UNTIED
+                )
+                self.assertEqual((row["basis"], row["batch_id"]), ("computed", NEWEST))
+        alpha = scorecard_records.KEYS["Alpha"]
+        (versions,) = self.gold(
+            scorecard_sql.VIEW_APPLICATION_SCORECARD_FINDINGS_CURRENT,
+            scorecard_views.SCORECARD_FINDINGS_COLUMNS,
+            "application_key = :key AND rule_id = 'REL-02'",
+            key=alpha,
+        )
+        self.assertEqual(
+            (
+                whole(versions["failing_resources"]),
+                whole(versions["assessed_resources"]),
+                versions["failing_sample"],
+                json.loads(str(versions["nist_objectives"])),
+            ),
+            (2, 4, "alpha-logs, alpha-archive", ["Prepare", "Reconstitute"]),
+        )
+        states = {
+            (str(row["provider"]), str(row["resource_type"]), row["capability"]): (
+                row["capability_state"],
+                whole(row["resources_in_use"]),
+                whole(row["resources_not_in_use"]),
+                whole(row["resources_not_looked_for"]),
+                row["resources_without"],
+            )
+            for row in self.gold(
+                scorecard_sql.VIEW_APPLICATION_PRODUCT_CAPABILITIES_CURRENT,
+                scorecard_views.PRODUCT_CAPABILITIES_COLUMNS,
+                "application_key = :key",
+                key=alpha,
+            )
+        }
+        for wanted, expected in {
+            ("AWS", "aws-s3-bucket", "versioning"): ("Partly in use", 1, 1, 0, "alpha-logs"),
+            ("AWS", "aws-s3-bucket", None): ("Not looked for", 0, 0, 1, None),
+            ("AWS", "aws-sqs-queue", None): ("Not looked for", 0, 0, 1, None),
+            ("GCP", "storage.googleapis.com/bucket", "versioning"): ("In use", 1, 0, 0, None),
+            ("OCI", "bucket", "versioning"): ("Not in use", 0, 1, 0, "alpha-archive"),
+        }.items():
+            with self.subTest(wanted=wanted):
+                self.assertEqual(states[wanted], expected)
+        self.assertEqual({provider for provider, _, _ in states}, set(CAPABILITY_SOURCES))
 
     def test_a_finding_is_tied_by_identifiers_or_kept_untied_and_an_absence_is_said(self) -> None:
         """What the policy engine and the drift comparison found, tied to an
@@ -4943,6 +5054,8 @@ VIEWS_WITH_ENTITY_IDS = frozenset(
         architecture_views.VIEW_ARCHITECTURE_FINDING_RESOURCES_CURRENT,
         # The decisions and what each governs (ADR 0084).
         decisions_sql.VIEW_APPLICATION_DECISIONS_CURRENT,
+        # The scorecards, the rules failed and the capabilities (ADR 0090).
+        *SCORECARD_CAPABILITY_VIEWS,
         "v_evidence_site_rotations",
         "v_evidence",
     }

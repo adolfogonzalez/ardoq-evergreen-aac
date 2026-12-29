@@ -219,6 +219,10 @@ ENTITY_ID_COLUMNS: Mapping[str, Tuple[str, ...]] = {
         "governed_enterprise_entity_id",
         "decision_enterprise_entity_id",
     ),
+    # The scorecards, the rules failed and the capabilities (ADR 0090).
+    "vw_application_scorecards_current": ("application_enterprise_entity_id",),
+    "vw_application_scorecard_findings_current": ("application_enterprise_entity_id",),
+    "vw_application_product_capabilities_current": ("application_enterprise_entity_id",),
 }
 # Names the classification holds for an entity ID that no published view has
 # as a column today: a table's column, and the name the MCP tools answer by.

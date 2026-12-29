@@ -71,3 +71,9 @@ products are read.
 The whole of it on a live vCenter: that the documents hold the properties under
 the names and with the JSON types the bindings declare. The tests run against
 documents shaped as the bindings declare them.
+
+## Note, 2026-12-29: what was looked for
+
+A cluster, a virtual machine and a datastore state beside the capabilities in use
+those that were looked for ([ADR 0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md)).
+No request is added and Ardoq is sent what it was.

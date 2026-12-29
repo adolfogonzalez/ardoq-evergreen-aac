@@ -30,6 +30,8 @@ _AREAS: Mapping[str, str] = {
     "policy findings": "Answered",
     "drift findings": "Not read",
     "decisions": "Partly answered",
+    "scorecard": "Partly answered",
+    "product capabilities": "Partly answered",
 }
 
 
@@ -218,6 +220,82 @@ def _decisions() -> Dict[str, List[Dict[str, Any]]]:
     return {"decisions": [row], "untied_decisions": [untied]}
 
 
+def _scorecard() -> Dict[str, List[Dict[str, Any]]]:
+    """A scorecard with a pillar nothing could judge, the rule the application
+    fails, and a service whose capabilities nobody looked for (ADR 0090)."""
+    scored: Dict[str, Any] = {
+        "application_enterprise_entity_id": SEEDED_APPLICATION,
+        "application_key": SEEDED_KEY,
+        "scorecard_tie": "Tied",
+    }
+    read_in: Dict[str, Any] = {
+        "basis": "computed",
+        "source_system": "ArchitectureScorecard",
+        "batch_id": _BATCH,
+    }
+    card: Dict[str, Any] = {
+        **scored,
+        "waf_reliability_score": 0,
+        "waf_security_score": 100,
+        "waf_cost_optimization_score": 100,
+        "waf_operational_excellence_score": 100,
+        "waf_performance_efficiency_score": None,
+        "waf_overall_score": 75,
+        "nist_prevent_or_avoid_score": 100,
+        "nist_prepare_score": None,
+        "nist_continue_score": 0,
+        "nist_constrain_score": 100,
+        "nist_reconstitute_score": 0,
+        "nist_understand_score": 100,
+        "nist_transform_score": None,
+        "nist_re_architect_score": None,
+        "nist_overall_score": 60,
+        "waf_pillars_not_assessed": ["Performance Efficiency"],
+        "nist_objectives_not_assessed": ["Prepare", "Transform", "Re-Architect"],
+        "nist_techniques_evidenced": ["Privilege Restriction"],
+        "rules_passed": 3,
+        "rules_failed": 1,
+        "rules_not_assessed": 12,
+        "assessed_percent": 25,
+        "resources_scored": 1,
+        "scored_at": "2026-12-01T00:00:00Z",
+        **read_in,
+    }
+    failed: Dict[str, Any] = {
+        **scored,
+        "rule_id": "REL-01",
+        "rule_title": "REL-01 Each kind of running resource spans more than one zone",
+        "waf_pillar": "Reliability",
+        "nist_technique": "Redundancy",
+        "nist_objectives": ["Continue", "Reconstitute"],
+        "rule_weight": 3,
+        "failing_resources": 1,
+        "assessed_resources": 1,
+        "failing_sample": "customer-api",
+        "remediation": "Run each kind of resource in at least two availability zones.",
+        **read_in,
+    }
+    capability: Dict[str, Any] = {
+        "application_enterprise_entity_id": SEEDED_APPLICATION,
+        "application_key": SEEDED_KEY,
+        "provider": "AWS",
+        "resource_type": "aws-ecs-service",
+        "capability": None,
+        "capability_state": "Not looked for",
+        "resources_in_use": 0,
+        "resources_not_in_use": 0,
+        "resources_not_looked_for": 1,
+        "resources_without": None,
+        "basis": "observed",
+        "batch_id": _BATCH,
+    }
+    return {
+        "scorecard": [card],
+        "scorecard_findings": [failed],
+        "product_capabilities": [capability],
+    }
+
+
 def _findings() -> Dict[str, List[Dict[str, Any]]]:
     """The rows of the sections found by IDs: a finding on a design element,
     a risk tied to it, a threat of the threat model of the element, and the
@@ -290,6 +368,7 @@ def seeded_sections() -> Dict[str, List[Dict[str, Any]]]:
         **_findings(),
         **_architecture_findings(),
         **_decisions(),
+        **_scorecard(),
         "review_coverage": _coverage(),
         "application": [
             {

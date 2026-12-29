@@ -4,9 +4,9 @@ from typing import Any, Collection, Dict, FrozenSet, List, Optional, Sequence, S
 
 from ardoq_sync.application_build.rules import SERVICE_VERSION_FIELD, kept_version
 from ardoq_sync.architecture.product_capabilities import (
-    CAPABILITIES_FIELD,
     EMPTY_LIBRARY,
     CapabilityLibrary,
+    stated_capabilities,
 )
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
@@ -369,9 +369,7 @@ class AzureConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         kind = resource.get("kind")
         if isinstance(kind, str) and kind:
             extra["kind"] = kind
-        capabilities = resource.get(CAPABILITIES_FIELD)
-        if is_json_array(capabilities):
-            extra[CAPABILITIES_FIELD] = list(capabilities)
+        extra.update(stated_capabilities(resource))
         held = resource.get(CONTROL_PLANE_FIELD)
         if is_json_object(held) and held:
             extra[CONTROL_PLANE_FIELD] = held
@@ -647,14 +645,14 @@ def _pruned(
         "properties": {k: v for k, v in properties.items() if k in kept},
     }
     kind = resource.get("kind")
-    capabilities = library.observe(
-        "Azure",
-        str(resource.get("type") or ""),
-        properties,
-        kind if isinstance(kind, str) else None,
+    pruned.update(
+        library.stated(
+            "Azure",
+            str(resource.get("type") or ""),
+            properties,
+            kind if isinstance(kind, str) else None,
+        )
     )
-    if capabilities is not None:
-        pruned[CAPABILITIES_FIELD] = capabilities
     # The version of the engine or platform a service runs, kept before the
     # properties are dropped (ADR 0075).
     version = kept_version("Azure", resource.get("type"), properties)

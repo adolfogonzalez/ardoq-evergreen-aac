@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-oci-object-storage-bucket",
+    "documents": [
+      "https://docs.oracle.com/en-us/iaas/api/#/en/objectstorage/20160918/Bucket/"
+    ],
+    "capabilities": [
+      {
+        "id": "versioning",
+        "name": "Versioning",
+        "description": "Keeps every version of an object, so an overwrite or a delete can be undone.",
+        "property": "versioning",
+        "when": {"equals": "Enabled"}
+      },
+      {
+        "id": "public-access-block",
+        "name": "No Public Access",
+        "description": "Lets no one read the bucket without signing in.",
+        "property": "publicAccessType",
+        "when": {"equals": "NoPublicAccess"}
+      },
+      {
+        "id": "customer-managed-key",
+        "name": "Customer-Managed Key",
+        "description": "Encrypts objects at rest with a Vault key the bucket names.",
+        "property": "kmsKeyId"
+      },
+      {
+        "id": "auto-tiering",
+        "name": "Auto-Tiering",
+        "description": "Moves each object to the tier that fits how often it is read.",
+        "property": "autoTiering",
+        "when": {"equals": "InfrequentAccess"}
+      },
+      {
+        "id": "event-notifications",
+        "name": "Event Notifications",
+        "description": "Emits an event when an object changes.",
+        "property": "objectEventsEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "replication",
+        "name": "Replication",
+        "description": "Copies objects to a bucket in the same or another region.",
+        "property": "replicationEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "lifecycle",
+        "name": "Lifecycle and Tiering",
+        "description": "Moves objects to a cheaper tier, or deletes them, by rule.",
+        "property": "objectLifecyclePolicyEtag"
+      }
+    ]
+  }
+}

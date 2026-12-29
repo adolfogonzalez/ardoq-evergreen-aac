@@ -95,7 +95,14 @@ PLACEMENT = frozenset(
     }
 )
 CAPABILITIES = frozenset(
-    {"AWSConnector", "ArchitectureScorecardConnector", "AzureConnector", "VMwareConnector"}
+    {
+        "AWSConnector",
+        "ArchitectureScorecardConnector",
+        "AzureConnector",
+        "GCPConnector",
+        "OCIConnector",
+        "VMwareConnector",
+    }
 )
 CLOUDS = frozenset({"AWSConnector", "AzureConnector", "GCPConnector", "OCIConnector"})
 

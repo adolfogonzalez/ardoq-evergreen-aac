@@ -1003,12 +1003,7 @@ _REPORT_NAMES = (
 )
 # What several clouds write and one does not, though it is said field by field:
 # why. A field one cloud alone writes is of a product of its own.
-FACTS_OF_SOME_CLOUDS: Dict[str, str] = {
-    "Product_Capabilities": (
-        "the product reference describes products of Azure, AWS and VMware and none "
-        "of Google Cloud or Oracle Cloud yet (ADR 0087)"
-    ),
-}
+FACTS_OF_SOME_CLOUDS: Dict[str, str] = {}
 # A literal that names several clouds and is no list of clouds a new one
 # belongs in: how many there are under that name (None for any number) and why
 # the sweep passes them by.

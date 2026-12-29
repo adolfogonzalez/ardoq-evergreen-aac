@@ -1810,7 +1810,7 @@ entity per real-world element
   a walk that stopped short says so. The walk is written last, under the
   stage `impact_walk`, and carries the run it was built from: a walk of an
   older run is `Not read` and names that run. Each application has one of five answers
-  for each of eleven review areas, and a source the rules name that the newest
+  for each of thirteen review areas, and a source the rules name that the newest
   run did not read, whether it was read before or never, gives `Not read`,
   never `None found`.
 - `src/ardoq_sync/canonical/architecture_findings_sql.py` builds the three
@@ -1822,12 +1822,19 @@ entity per real-world element
   reads `Not read`, never as no findings. The stager holds the bindings the
   comparison states against those the run read of the design, so a binding it
   did not look at is a finding `Not compared` of its own.
+- `src/ardoq_sync/canonical/scorecard_capability_sql.py` builds the three views
+  of the scorecards and the product capabilities (ADR 0090), described by
+  `src/ardoq_sync/canonical/scorecard_capability_views.py`. The scorecard tree is
+  staged as a source of its own class, matched and related with nothing, and
+  is tied to an application by its key alone. A capability is counted only
+  where the record of the resource says that it was looked for, so
+  `Not looked for` is never `Not in use`.
 - `src/ardoq_sync/api/service/review_pack.py` builds the review pack of one
   application (ADR 0078) for `GET
   /api/v1/applications/{application_key}/review-pack`
   (`src/ardoq_sync/api/service/review_pack_router.py`) and for the MCP tool
   `get_application_review_pack` (`src/ardoq_sync/mcp/tools.py`). It adds no
-  view: it reads twenty-nine Gold views by the sections of
+  view: it reads thirty-two Gold views by the sections of
   `src/ardoq_sync/review_pack/rules.json`, which
   `src/ardoq_sync/review_pack/rules.py` checks, through the data source's
   `review_section`, always on the SQL warehouse: one bounded statement a

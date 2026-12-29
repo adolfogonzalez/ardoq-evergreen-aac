@@ -271,17 +271,26 @@ class TestTheShippedRules(unittest.TestCase):
                 rules.AREA_POLICY: ("ArchitectureAsCode",),
                 rules.AREA_DRIFT: ("ArchitectureAsCode",),
                 rules.AREA_DECISIONS: ("ServiceNow", "ArchitectureAsCode"),
+                # The scoring is a source of its own, read after the others.
+                rules.AREA_SCORECARD: ("ArchitectureScorecard",),
+                rules.AREA_CAPABILITIES: (*clouds, "VMware"),
             },
         )
 
-    def test_the_areas_are_the_eleven_of_a_review_in_order(self) -> None:
+    def test_the_areas_are_the_thirteen_of_a_review_in_order(self) -> None:
         held = load_rules()
         self.assertEqual(tuple(area.area for area in held.areas), rules.REVIEW_AREAS)
-        self.assertEqual(len(rules.REVIEW_AREAS), 11)
+        self.assertEqual(len(rules.REVIEW_AREAS), 13)
         # The areas added later are the last: the eight before them keep their order.
         self.assertEqual(
             rules.REVIEW_AREAS[8:],
-            (rules.AREA_POLICY, rules.AREA_DRIFT, rules.AREA_DECISIONS),
+            (
+                rules.AREA_POLICY,
+                rules.AREA_DRIFT,
+                rules.AREA_DECISIONS,
+                rules.AREA_SCORECARD,
+                rules.AREA_CAPABILITIES,
+            ),
         )
         self.assertEqual(rules.REVIEW_AREAS[7], rules.AREA_COST)
         kinds = {area.area: area.kind for area in held.areas}

@@ -32,7 +32,6 @@ import requests
 from requests.auth import HTTPBasicAuth
 
 from ardoq_sync import azure_migrate_fields as names
-from ardoq_sync.architecture.product_capabilities import CAPABILITIES_FIELD
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors.azure_migrate_dependencies import (
@@ -461,18 +460,18 @@ class VMwareConnector(PlacementReads, CapabilityReads):
         return self._detail(VM, vm_id)
 
     def _capabilities(self, kind: str, document: Mapping[str, Any]) -> Dict[str, Any]:
-        """The capabilities ``document`` shows in use, as a record field; nothing
-        for a product the reference library does not describe (ADR 0039)."""
-        library = self.capability_library()
-        found = library.observe(self.source_name, RESOURCE_TYPES[kind], document)
-        return {} if found is None else {CAPABILITIES_FIELD: found}
+        """The capabilities ``document`` shows in use and those looked for, as
+        record fields; nothing for a product the reference library does not
+        describe (ADR 0039)."""
+        stated = self.capability_library().stated(self.source_name, RESOURCE_TYPES[kind], document)
+        return dict(stated)
 
     def _datastore_capabilities(
         self, datastore: Mapping[str, Any], datastore_id: str
     ) -> Dict[str, Any]:
         """A datastore's list item says nothing of thin provisioning or shared
         access, so its detail is read, and only when the library describes it."""
-        if not self._capabilities(DATASTORE, {}):
+        if self.capability_library().defined(self.source_name, RESOURCE_TYPES[DATASTORE]) is None:
             return {}
         return self._capabilities(DATASTORE, {**datastore, **self._detail(DATASTORE, datastore_id)})
 

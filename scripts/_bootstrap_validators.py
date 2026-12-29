@@ -245,6 +245,7 @@ SURVIVORSHIP_SOURCES: FrozenSet[str] = frozenset(
     {
         "Ansible",
         "ArchitectureAsCode",
+        "ArchitectureScorecard",
         "AWS",
         "AwsIam",
         "Azure",

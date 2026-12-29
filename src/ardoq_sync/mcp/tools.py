@@ -719,9 +719,9 @@ def _data_tools(source: ToolData) -> List[Tool]:
             "data flows, what its failure reaches, its findings, and one question for the "
             "application team for each gap. Each row is a view's own, with its basis, source "
             "and batch; None found, Not reported and Not read are the views' words and are "
-            "kept apart. It approves nothing and gives no score. The sections on what may be "
-            "vulnerable where need the intel.read scope and are otherwise named as withheld. "
-            "At most 200 rows a section; cut says what was left out.",
+            "kept apart. It approves nothing and gives no score of its own. The sections on "
+            "what may be vulnerable where need the intel.read scope and are otherwise named as "
+            "withheld. At most 200 rows a section; cut says what was left out.",
             ReviewPack,
             source.get_application_review_pack,
         ),

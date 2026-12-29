@@ -59,6 +59,10 @@ AREA_POLICY = "policy findings"
 AREA_DRIFT = "drift findings"
 # The architecture decisions that govern an application (ADR 0084).
 AREA_DECISIONS = "decisions"
+# How an application scored, and what the products it runs on are set up to do
+# (ADR 0090).
+AREA_SCORECARD = "scorecard"
+AREA_CAPABILITIES = "product capabilities"
 REVIEW_AREAS: Tuple[str, ...] = (
     AREA_COMPOSITION,
     AREA_TECHNOLOGY,
@@ -71,6 +75,8 @@ REVIEW_AREAS: Tuple[str, ...] = (
     AREA_POLICY,
     AREA_DRIFT,
     AREA_DECISIONS,
+    AREA_SCORECARD,
+    AREA_CAPABILITIES,
 )
 
 # Whether the curated data holds a link the sync makes between two sources.

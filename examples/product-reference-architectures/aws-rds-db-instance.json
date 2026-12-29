@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-aws-rds-db-instance",
+    "documents": [
+      "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-rds-dbinstance.html"
+    ],
+    "capabilities": [
+      {
+        "id": "high-availability",
+        "name": "High Availability",
+        "description": "Keeps a standby in another availability zone, which takes over when the zone fails.",
+        "property": "MultiAZ",
+        "when": {"equals": true}
+      },
+      {
+        "id": "automated-backup",
+        "name": "Automated Backups",
+        "description": "Backs the instance up each day and keeps the backups for the days its owner names.",
+        "property": "BackupRetentionPeriod",
+        "when": {"atLeast": 1}
+      },
+      {
+        "id": "storage-encryption",
+        "name": "Storage Encryption",
+        "description": "Encrypts the instance, its backups and its snapshots at rest.",
+        "property": "StorageEncrypted",
+        "when": {"equals": true}
+      },
+      {
+        "id": "deletion-protection",
+        "name": "Deletion Protection",
+        "description": "Refuses to delete the instance until the protection is taken off.",
+        "property": "DeletionProtection",
+        "when": {"equals": true}
+      },
+      {
+        "id": "private-access",
+        "name": "Private Access",
+        "description": "Has a name that resolves to a private address alone.",
+        "property": "PubliclyAccessible",
+        "when": {"equals": false}
+      },
+      {
+        "id": "iam-authentication",
+        "name": "IAM Authentication",
+        "description": "Lets an identity of the account sign in to the database without a password.",
+        "property": "EnableIAMDatabaseAuthentication",
+        "when": {"equals": true}
+      },
+      {
+        "id": "log-exports",
+        "name": "Log Exports",
+        "description": "Sends the logs of the database engine to CloudWatch Logs.",
+        "property": "EnableCloudwatchLogsExports"
+      }
+    ]
+  }
+}

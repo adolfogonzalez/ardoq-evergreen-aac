@@ -1229,7 +1229,12 @@ paths:
         from; and, from ADR 0084, the architecture decisions of ServiceNow
         and of a design that govern the application, a part of it or a thing
         it is related to, with where each stands, who owns it and where to
-        open it, never what it says, and those tied to no application).
+        open it, never what it says, and those tied to no application; and,
+        from ADR 0090, the newest scorecard of the application with the
+        pillars and objectives nothing could judge, and each rule its
+        resources fail with what to change). From ADR 0090 `infrastructure`
+        also says what the products the application runs on are set up to do,
+        and how many resources nobody looked at for it.
         After them come `questions`, the questions for the application
         team.
 
@@ -1238,8 +1243,8 @@ paths:
         own columns and values: a null stays a null, and the words `None
         found`, `Not reported` and `Not read` are the view's own and are never
         merged. `basis_column`, `source_column` and `read_in_column` name the
-        columns of a row that say what it rests on (declared, observed or
-        lineage), which source said it and the batch, run or time it was read
+        columns of a row that say what it rests on (declared, observed, lineage
+        or, of a scorecard, computed), which source said it and the batch, run or time it was read
         in; one is null where the view holds no such column.
 
         Rows are found by the key, by the enterprise entity IDs that carry it
@@ -1274,7 +1279,7 @@ paths:
         rules ask of that. The text of a question is the rules' own and
         repeats no text of a source.
 
-        The pack approves nothing, rejects nothing and gives no score. It adds
+        The pack approves nothing, rejects nothing and gives no score of its own. It adds
         nothing to what the views say but `found_on`.
 
         `section_limit` bounds the rows of each section (default 50, at most
@@ -2662,7 +2667,7 @@ components:
       type: object
       description: |
         What the curated views hold of one application (ADR 0078). It approves
-        nothing, rejects nothing and gives no score.
+        nothing, rejects nothing and gives no score of its own.
       required: [application_key, applications, statement, section_limit, parts, questions, cut, withheld, not_in_pack]
       properties:
         application_key: {type: string, pattern: '^APM[0-9]{5,20}$'}

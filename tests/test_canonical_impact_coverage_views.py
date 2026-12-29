@@ -68,6 +68,7 @@ from ardoq_sync.connectors.servicenow_records import (
 from ardoq_sync.data_flows.rules import STATE_REPORTED
 from ardoq_sync.impact_coverage import rules as impact_rules
 from ardoq_sync.impact_coverage.rules import (
+    AREA_CAPABILITIES,
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
@@ -78,6 +79,7 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_OWNERSHIP,
     AREA_POLICY,
     AREA_RECOVERY,
+    AREA_SCORECARD,
     AREA_TECHNOLOGY,
     BASIS_DECLARED,
     BASIS_LINEAGE,
@@ -1146,6 +1148,8 @@ SWITCHED_OFF: Mapping[str, Tuple[str, ...]] = {
     AREA_POLICY: ("ArchitectureAsCode",),
     AREA_DRIFT: ("ArchitectureAsCode",),
     AREA_DECISIONS: ("ServiceNow",),
+    AREA_SCORECARD: ("ArchitectureScorecard",),
+    AREA_CAPABILITIES: ("Azure",),
 }
 
 
@@ -1157,7 +1161,7 @@ class TestASourceSwitchedOff(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.scenarios = {}
-        for source in ("ArchitectureAsCode", "Azure", "ServiceNow"):
+        for source in ("ArchitectureAsCode", "ArchitectureScorecard", "Azure", "ServiceNow"):
             scenario = ImpactScenario().load(every(review()), finops=costs())
             later = {name: nodes for name, nodes in every(review()).items() if name != source}
             cls.scenarios[source] = scenario.load(later, run=1, finops=costs())

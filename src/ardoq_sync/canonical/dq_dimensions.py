@@ -372,12 +372,16 @@ def dimension_scores_body(
     A source's latest batch is the latest run that cleansed, logged or set aside one
     of its records, so an empty batch or one Task 1 set aside whole scores as that
     batch, not as the one before it. Consistency and accuracy read the records
-    survivorship reads.
+    survivorship reads. A source of statements about applications has no score: its
+    records are no part of the estate (ADR 0090).
     """
     days = int(stale_discovery_days)
     if days < 1:
         raise ValueError("stale_discovery_days must be at least 1.")
-    accepted = sql_list(sorted(SOURCE_TABLE_TOKENS))
+    clean = {
+        token: table for token, table in clean.items() if token not in classes.STATEMENT_TOKENS
+    }
+    accepted = sql_list(sorted(set(SOURCE_TABLE_TOKENS) - set(classes.STATEMENT_SOURCES)))
     cleansed = " UNION ALL ".join(
         "SELECT source_system, _ingest_batch_id AS batch_id, count(1) AS cleansed_records "  # noqa: S608
         f"FROM {table} WHERE _ingest_batch_id = "

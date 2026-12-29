@@ -95,3 +95,13 @@ workspace of its own (`PRODUCT_REFERENCE_ARDOQ_WORKSPACE_ID`).
 - **Read capabilities from the stored trees of an earlier run.** Rejected: the
   trees keep only the properties something reads, by design, so the document
   that shows a capability is gone by then.
+
+## Note, 2026-12-29: capabilities on every cloud, and in the curated data
+
+[ADR 0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md) describes a
+storage bucket and a managed database of Google Cloud and of Oracle Cloud, whose
+sources now read capabilities too, and the managed database of AWS and of Azure. A
+capability may name a second property, `orProperty`, and hold from a number on,
+`atLeast`. Each resource also states which capabilities were looked for, so that
+the curated data can tell one that is not in use from one nobody looked for. The
+tree of the product reference still stays out of the canonical model.

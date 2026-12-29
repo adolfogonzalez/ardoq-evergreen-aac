@@ -393,3 +393,19 @@ A findings service that keeps failing, with the findings flag on, withholds
 the scorecards in every run until it answers or the flag changes, as alerts
 a token may not read do. The run's warning names the field, and
 `Scorecard_Scored_At` shows the age of what is kept.
+
+## Note, 2026-12-29: the scorecards are in the curated data
+
+The scorecard tree no longer stays out of the canonical model.
+[ADR 0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md) stages it
+as a source with a class of its own, so that a review without Ardoq shows it. It is
+still no part of the estate: it is matched, related and counted with nothing. The
+two views of the read model stay as they are. The rules on versions and on a
+lifecycle rule are now judged on the buckets of Google Cloud and Oracle Cloud too,
+and those on replication and public access on the buckets of Oracle Cloud, which can
+change the scores of an application that runs there.
+
+The capabilities are an input like the others now. Where a source could not read a
+resource the library describes, for a reason that may pass, it names
+`product_capabilities` as not loaded and the scorecards are held back. A refusal
+holds nothing back: those resources are not assessed.

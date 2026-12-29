@@ -18,11 +18,13 @@ from ardoq_sync.architecture import product_capabilities, product_reference
 from ardoq_sync.architecture.product_capabilities import (
     CAPABILITIES_FIELD,
     EMPTY_LIBRARY,
+    LOOKED_FOR_FIELD,
     CapabilityLibrary,
     ProductReferenceError,
     library_of,
     load_library,
     parse_product,
+    stated_capabilities,
 )
 from ardoq_sync.architecture.product_reference import ProductReferenceModel
 from ardoq_sync.architecture.technology_products import enrich_resource_nodes
@@ -38,7 +40,10 @@ from ardoq_sync.utils.flag_keys import FF_CONNECTOR_PRODUCT_REFERENCE
 
 EXAMPLES = str(Path(__file__).resolve().parents[1] / "examples" / "product-reference-architectures")
 BUCKET = "product-aws-s3-bucket"
+DATABASES = ["product-aws-rds-db-instance", "product-azure-sql-database"]
 ACCOUNT = "product-azure-storage-account"
+GOOGLE = ["product-gcp-cloud-sql-instance", "product-gcp-cloud-storage-bucket"]
+ORACLE = ["product-oci-autonomous-database", "product-oci-object-storage-bucket"]
 VMWARE = ["product-vmware-cluster", "product-vmware-datastore", "product-vmware-virtual-machine"]
 
 
@@ -88,7 +93,8 @@ def stamped(*nodes: ResourceNode) -> List[ResourceNode]:
 class TestLibrary(unittest.TestCase):
     def test_the_example_library_describes_a_product_of_each_cloud_that_reads_capabilities(self):
         held = load_library(EXAMPLES)
-        self.assertEqual(sorted(held.products), [BUCKET, ACCOUNT, *VMWARE])
+        described = [BUCKET, ACCOUNT, *DATABASES, *GOOGLE, *ORACLE, *VMWARE]
+        self.assertEqual(sorted(held.products), sorted(described))
         for reference in held.products.values():
             with self.subTest(product=reference.product_id):
                 self.assertTrue(reference.documents)
@@ -115,8 +121,20 @@ class TestLibrary(unittest.TestCase):
             "a property too deep": product(
                 capabilities=[capability(property=".".join("abcdefghi"))]
             ),
+            "a second property that is no path": product(
+                capabilities=[capability(orProperty="a b")]
+            ),
+            "a second property that is no text": product(
+                capabilities=[capability(orProperty=None)]
+            ),
             "a condition that is no word": product(capabilities=[capability(when="absent")]),
             "a condition with another key": product(capabilities=[capability(when={"over": 1})]),
+            "a lowest number that is none": product(
+                capabilities=[capability(when={"atLeast": True})]
+            ),
+            "a condition of two words": product(
+                capabilities=[capability(when={"atLeast": 1, "equals": 1})]
+            ),
             "a condition on a list": product(capabilities=[capability(when={"equals": []})]),
             "no documents": product(documents=[]),
             "documents that are no list": product(documents="https://docs.example.com"),
@@ -155,21 +173,81 @@ class TestLibrary(unittest.TestCase):
         self.assertTrue(flag.in_use({"Locked": True}))
         self.assertFalse(flag.in_use({"Locked": 1}))
 
+    def test_a_number_that_is_reached_is_in_use(self) -> None:
+        days = parse_product(
+            product(capabilities=[capability(when={"atLeast": 1}, property="Days")]), "t"
+        ).capabilities[0]
+        for held, wanted in ((1, True), (7.5, True), (0, False), (True, False), ("7", False)):
+            with self.subTest(held=held):
+                self.assertIs(days.in_use({"Days": held}), wanted)
+        self.assertFalse(days.in_use({}))
+
+    def test_a_property_the_reader_cannot_be_given_is_not_looked_for(self) -> None:
+        held = parse_product(
+            product(
+                capabilities=[
+                    capability(id="known", property="Known"),
+                    capability(id="either", property="Known", orProperty="Other.Name"),
+                ]
+            ),
+            "t",
+        )
+        document = {"Known": "Enabled"}
+        only = CapabilityLibrary({BUCKET: held})
+        stated = only.stated("AWS", "AWS-S3-Bucket", document, told=lambda path: path[0] == "Known")
+        self.assertEqual(stated, {CAPABILITIES_FIELD: ["known"], LOOKED_FOR_FIELD: ["known"]})
+        self.assertEqual(only.stated("AWS", "AWS-S3-Bucket", document, told=lambda path: False), {})
+
     def test_a_resource_of_a_described_product_says_which_capabilities_it_uses(self) -> None:
         held = library()
         document = {"VersioningConfiguration": {"Status": "Enabled"}}
-        self.assertEqual(held.observe("AWS", "AWS-S3-Bucket", document), ["versioning"])
-        self.assertEqual(held.observe("AWS", "AWS-S3-Bucket", None), [])
-        self.assertIsNone(held.observe("AWS", "AWS-SQS-Queue", document))
-        self.assertIsNone(held.observe("Jira", "JiraEpic", document))
-        self.assertIsNone(EMPTY_LIBRARY.observe("AWS", "AWS-S3-Bucket", document))
+        stated = held.stated("AWS", "AWS-S3-Bucket", document)
+        self.assertEqual(stated[CAPABILITIES_FIELD], ["versioning"])
+        reference = held.get(BUCKET)
+        assert reference is not None
+        self.assertEqual(
+            stated[LOOKED_FOR_FIELD], [c.capability_id for c in reference.capabilities]
+        )
+        # A document that says nothing of a capability was read all the same.
+        other = held.stated("AWS", "AWS-S3-Bucket", {"BucketName": "b"})
+        self.assertEqual(other, {**stated, CAPABILITIES_FIELD: []})
+        # One that was not read shows none in use and none missing.
+        unreadable: tuple[object, ...] = (None, {}, "text")
+        for unread in unreadable:
+            self.assertEqual(held.stated("AWS", "AWS-S3-Bucket", unread), {})
+        self.assertEqual(held.stated("AWS", "AWS-SQS-Queue", document), {})
+        self.assertEqual(held.stated("Jira", "JiraEpic", document), {})
+        self.assertEqual(EMPTY_LIBRARY.stated("AWS", "AWS-S3-Bucket", document), {})
         self.assertFalse(EMPTY_LIBRARY)
         self.assertTrue(held)
 
     def test_a_function_app_is_not_the_web_app_its_type_names(self) -> None:
         held = library(product(id="product-azure-functions"))
-        self.assertEqual(held.observe("Azure", "microsoft.web/sites", {}, "functionapp,linux"), [])
-        self.assertIsNone(held.observe("Azure", "microsoft.web/sites", {}, "app"))
+        document = {"state": "Running"}
+        function_app = held.stated("Azure", "microsoft.web/sites", document, "functionapp,linux")
+        self.assertEqual(function_app[CAPABILITIES_FIELD], [])
+        self.assertEqual(held.stated("Azure", "microsoft.web/sites", document, "app"), {})
+
+    def test_a_second_property_shows_the_same_capability(self) -> None:
+        either = parse_product(
+            product(
+                capabilities=[
+                    capability(property="A.Restore", orProperty="A.Log", when={"equals": True})
+                ]
+            ),
+            "t",
+        ).capabilities[0]
+        self.assertEqual(either.source_property, "A.Restore or A.Log")
+        self.assertTrue(either.in_use({"A": {"Restore": True}}))
+        self.assertTrue(either.in_use({"A": {"Restore": False, "Log": True}}))
+        self.assertFalse(either.in_use({"A": {"Restore": False}}))
+        self.assertFalse(either.in_use({}))
+
+    def test_a_node_takes_both_lists_or_none(self) -> None:
+        both = {CAPABILITIES_FIELD: [], LOOKED_FOR_FIELD: ["versioning"]}
+        self.assertEqual(stated_capabilities({**both, "name": "b"}), both)
+        self.assertEqual(stated_capabilities({CAPABILITIES_FIELD: ["versioning"]}), {})
+        self.assertEqual(stated_capabilities({**both, LOOKED_FOR_FIELD: "versioning"}), {})
 
     def test_a_library_is_whole_or_it_is_refused(self) -> None:
         self.assertIs(library_of(None), EMPTY_LIBRARY)

@@ -24,6 +24,7 @@ from typing import List, Mapping, Sequence, Tuple
 from ardoq_sync.architecture_findings import ENGINE_DRIFT, ENGINE_POLICY
 from ardoq_sync.canonical import architecture_decisions_sql as decisions_sql
 from ardoq_sync.canonical import architecture_findings_sql as findings_sql
+from ardoq_sync.canonical import scorecard_capability_sql as scorecard_sql
 from ardoq_sync.canonical.application_build_sql import AREA_COMPONENTS, AREA_INTERFACES
 from ardoq_sync.canonical.application_build_views import (
     VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
@@ -61,6 +62,7 @@ from ardoq_sync.canonical.layout import (
 from ardoq_sync.canonical.statements import quoted
 from ardoq_sync.csdm import BUSINESS_APPLICATION
 from ardoq_sync.impact_coverage.rules import (
+    AREA_CAPABILITIES,
     AREA_COMPOSITION,
     AREA_COST,
     AREA_DATA_FLOWS,
@@ -71,6 +73,7 @@ from ardoq_sync.impact_coverage.rules import (
     AREA_OWNERSHIP,
     AREA_POLICY,
     AREA_RECOVERY,
+    AREA_SCORECARD,
     AREA_TECHNOLOGY,
     BASIS_DECLARED,
     BASIS_OBSERVED,
@@ -198,6 +201,13 @@ PART_UNBOUND_PART = "the running resource of a part of it that is deployed nowhe
 PART_DECISIONS = "decisions"
 PART_SERVICENOW_DECISIONS = "decisions in ServiceNow"
 PART_SERVICENOW_RECORD = "a record of the application in ServiceNow"
+# The parts of the areas of the scorecard and of the product capabilities (ADR
+# 0092). An application is scored where a record the run read carries its key.
+PART_SCORECARD = "scorecard"
+PART_SCORED_RESOURCE = "a scored record that carries the key of the application"
+PART_NOT_JUDGED = "pillars or objectives no rule could be judged for"
+PART_CAPABILITIES = "product capabilities"
+PART_NOT_LOOKED_FOR = "resources whose capabilities were not looked for"
 # What an area names as not read when no source that can answer it was read.
 NO_SOURCE_READ = "every source of the area"
 # The areas of the build that say what an application is made of; the others
@@ -902,6 +912,26 @@ def _parts(catalog: str, schemas: CanonicalSchemas) -> str:
                     _UNREPORTED,
                     "was_read = 1 AND is_recorded = 0",
                 ),
+            ),
+        ),
+        _asked(
+            f"({scorecard_sql.scored_applications(catalog, schemas)})",
+            (
+                (AREA_SCORECARD, PART_SCORECARD, _FOUND, "has_judged = 1"),
+                (
+                    AREA_SCORECARD,
+                    PART_SCORED_RESOURCE,
+                    _UNREPORTED,
+                    "was_scored > 0 AND has_scorecard = 0",
+                ),
+                (AREA_SCORECARD, PART_NOT_JUDGED, _UNREPORTED, "has_unassessed = 1"),
+            ),
+        ),
+        _asked(
+            f"({scorecard_sql.capable_applications(catalog, schemas)})",
+            (
+                (AREA_CAPABILITIES, PART_CAPABILITIES, _FOUND, "was_looked_at = 1"),
+                (AREA_CAPABILITIES, PART_NOT_LOOKED_FOR, _UNREPORTED, "was_left_out = 1"),
             ),
         ),
     ]

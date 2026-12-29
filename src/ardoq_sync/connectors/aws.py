@@ -28,6 +28,7 @@ from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stated_hosts
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.identity_attributes import NOT_REPORTED
 from ardoq_sync.messaging.aws_types import (
+    DETAIL_GONE_KEY,
     DETAIL_UNREAD_KEY,
     MAX_DETAIL_READS,
     MAX_PARENT_FAILURES,
@@ -73,6 +74,10 @@ TARGET_RESOURCE_TYPES = (
     "AWS::SQS::Queue",
     "AWS::ECR::Repository",
 )
+# Names the cluster a database instance is a member of. Its backups, its standby
+# and its protection from deletion are settings of the cluster, so the document
+# of the instance cannot say one is off (ADR 0090).
+CLUSTER_OF_DATABASE = "DBClusterIdentifier"
 # Listed only with their feature flag on (ADR 0030): a type Cloud Control does not
 # support in the region fails the whole AWS source.
 AI_RESOURCE_TYPES = (
@@ -322,6 +327,13 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         self._messaging: Optional[AwsMessagingTypes] = None
         # By messaging type, the regions it could not be listed in this run.
         self._messaging_unread: Dict[str, Set[str]] = {}
+        # Whether the last tree holds a resource the product reference library
+        # describes whose own read answered with no document (ADR 0050).
+        self.capabilities_unread = False
+
+    def unloaded_inputs(self) -> Tuple[str, ...]:
+        unread = (CAPABILITIES_FIELD,) if self.capabilities_unread else ()
+        return (*super().unloaded_inputs(), *unread)
 
     def close(self) -> None:
         try:
@@ -493,11 +505,14 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         )
 
     def _reads_details(self, type_name: str) -> bool:
-        """Whether each resource of a type is read again by its identifier."""
+        """Whether each resource of a type is read again by its identifier: also
+        one the product reference library describes, whose listing may leave out
+        the property a capability is shown by (ADR 0090)."""
         return (
             type_name in DETAIL_READ_TYPES
             or type_name in AWS_EXPOSURE_DETAIL_TYPES
             or (self.messaging_on() and type_name in self.messaging_types().all)
+            or self.capability_library().defined(self.source_name, node_type(type_name)) is not None
         )
 
     def fetch_data(self) -> List[Dict[str, Any]]:
@@ -872,7 +887,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         except Exception as e:
             if error_code(e) == RESOURCE_NOT_FOUND:
                 # Deleted since the list: kept as listed, and gone from the next run.
-                return {**resource, DETAIL_UNREAD_KEY: True}
+                return {**resource, DETAIL_UNREAD_KEY: True, DETAIL_GONE_KEY: True}
             raise
         description = response.get("ResourceDescription") if is_json_object(response) else None
         if not is_json_object(description):
@@ -910,6 +925,7 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
         Builds a three-tier tree from Cloud Control data:
         AWS account/region (root) -> resource type -> resource.
         """
+        self.capabilities_unread = False
         if not data:
             # Nothing is asked of the findings service for an empty tree.
             self.findings_read_failed = False
@@ -1036,9 +1052,13 @@ class AWSConnector(CloudEstateReads, CapabilityReads, FindingsReader):
                 "tags": tags,
             }
             # Read here, before the nested properties are dropped (ADR 0037).
-            capabilities = library.observe(self.source_name, rtype, props)
-            if capabilities is not None:
-                extra[CAPABILITIES_FIELD] = capabilities
+            # What a listing alone says of a resource is not its document.
+            unread_document = resource.get(DETAIL_UNREAD_KEY) is True
+            is_described = library.defined(self.source_name, rtype) is not None
+            if is_described and unread_document and resource.get(DETAIL_GONE_KEY) is not True:
+                self.capabilities_unread = True
+            if not unread_document and not props.get(CLUSTER_OF_DATABASE):
+                extra.update(library.stated(self.source_name, rtype, props))
             # So is the host name AWS gives the resource (ADR 0083).
             hosts = stated_hosts(self.source_name, resource.get("TypeName"), props)
             if hosts:

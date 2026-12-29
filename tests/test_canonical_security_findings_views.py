@@ -45,6 +45,7 @@ from ardoq_sync.canonical.layout import EXECUTION_SYNC, CanonicalSchemas
 from ardoq_sync.canonical.messaging_views import MessagingViews
 from ardoq_sync.canonical.name_normalisation import NameNormalisationViews
 from ardoq_sync.canonical.orchestrator import CanonicalPipelineOrchestrator, DerivedChain
+from ardoq_sync.canonical.scorecard_capability_views import ScorecardCapabilityViews
 from ardoq_sync.canonical.site_rotation import EvidenceStore, SiteRotationLedger
 from ardoq_sync.canonical.statements import CreatedTables, quoted
 from ardoq_sync.canonical.stored_rows import StoredRows
@@ -176,6 +177,7 @@ def gold_tasks(
                 HostingExposureViews(catalog, schemas),
                 ArchitectureFindingsViews(catalog, schemas),
                 ArchitectureDecisionsViews(catalog, schemas),
+                ScorecardCapabilityViews(catalog, schemas),
                 ImpactCoverageViews(client, catalog, schemas),
                 DesignConsistencyViews(catalog, schemas),
                 EntityRecordsViews(catalog, schemas),

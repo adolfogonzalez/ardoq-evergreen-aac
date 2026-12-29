@@ -50,6 +50,7 @@ _NAMING_PRECEDENCE = (
     "Databricks",
     "Kubernetes",
     "Jira",
+    "ArchitectureScorecard",
     "Lucidchart",
 )
 _PHYSICAL_PRECEDENCE = (*_CLOUDS, "Ansible", "IBM_ACE", "IBM_B2BI", "ArchitectureAsCode")
@@ -76,7 +77,9 @@ _SERVICENOW_ONLY = ("ServiceNow",)
 _TBM_PRECEDENCE = ("ServiceNow", "ArchitectureAsCode", *_CLOUDS)
 _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
     "canonical_name": _NAMING_PRECEDENCE,
-    # Lucidchart last: a drawing's records are their own entities, typed by it alone.
+    # Work, scorecards and drawings last: their records are entities of their own,
+    # typed by them alone. A scorecard says no dog-tag here, so what holds the key of
+    # an application is never its scorecard (ADR 0090).
     "entity_type": _PHYSICAL_PRECEDENCE
     + (
         "Databricks",
@@ -87,6 +90,7 @@ _SURVIVORSHIP_DEFAULTS: Dict[str, Tuple[str, ...]] = {
         "IriusRisk",
         "Entrio",
         "Jira",
+        "ArchitectureScorecard",
         "Lucidchart",
     ),
     # A drawing's C4 level only where the declared model has none.

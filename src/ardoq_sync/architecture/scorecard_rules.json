@@ -24,7 +24,7 @@
       "nistObjectives": ["Prepare", "Reconstitute"],
       "field": "product_capabilities",
       "condition": {"capability": "versioning"},
-      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket"]},
+      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket", "storage.googleapis.com/Bucket", "Bucket"]},
       "weight": 2,
       "remediation": "Turn on versioning so an overwrite or a delete can be undone."
     },
@@ -36,7 +36,7 @@
       "nistObjectives": ["Continue", "Reconstitute"],
       "field": "product_capabilities",
       "condition": {"capability": "replication"},
-      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket"]},
+      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket", "Bucket"]},
       "weight": 1,
       "remediation": "Add a replication rule to a bucket in another region or account."
     },
@@ -105,7 +105,7 @@
       "nistObjectives": ["Prevent or Avoid", "Constrain"],
       "field": "product_capabilities",
       "condition": {"capability": "public-access-block"},
-      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket"]},
+      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket", "Bucket"]},
       "weight": 3,
       "remediation": "Turn on the bucket's public access block."
     },
@@ -212,7 +212,7 @@
       "wafPillar": "Cost Optimization",
       "field": "product_capabilities",
       "condition": {"capability": "lifecycle"},
-      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket"]},
+      "appliesTo": {"resourceTypes": ["AWS-S3-Bucket", "storage.googleapis.com/Bucket", "Bucket"]},
       "weight": 1,
       "remediation": "Add a lifecycle rule that moves old objects to a cheaper class or expires them."
     },

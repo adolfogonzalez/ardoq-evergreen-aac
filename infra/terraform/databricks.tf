@@ -348,6 +348,8 @@ locals {
     # identifiers: where it stands and where to open it, never what it says
     # (ADR 0084).
     "vw_application_decisions_current",
+    # How each application scored, with no name of a resource (ADR 0090).
+    "vw_application_scorecards_current",
   ], local.canonical_rotation_views)
   canonical_exposure_views = [
     "vw_fact_entity_exposures_current", "vw_vr_exposure_current",
@@ -372,6 +374,11 @@ locals {
     # Each record by the ID its source gives it, which can hold an account or
     # a host name, with the entity it is (ADR 0086).
     "vw_entity_records_current",
+    # Each scorecard rule an application fails and what the products it runs on
+    # are set up to do, each with the names of running resources that lack a
+    # protection (ADR 0090).
+    "vw_application_scorecard_findings_current",
+    "vw_application_product_capabilities_current",
   ]
   # Product owners' Genie space reads exposures, so its groups are exposure readers.
   canonical_exposure_groups = distinct(concat(var.canonical_exposure_reader_groups, var.genie_product_owner_groups))
@@ -1111,12 +1118,13 @@ resource "databricks_grant" "api_mcp_gold_views" {
 }
 
 # The Gold views the API and its MCP tool read the review pack of an
-# application from (ADR 0078), each section of a pack by one statement. Six of
+# application from (ADR 0078), each section of a pack by one statement. Nine of
 # them are views only the exposure readers are granted among people (flows
 # with their addresses, installed software, hosting with its accounts,
-# internet exposure, identity privilege and open security findings): the API
-# reads those only for a caller whose token carries intel.read, and withholds
-# the section from any other. Four more views of a pack are granted above and
+# internet exposure, identity privilege, open security findings, the resources
+# a finding names, the scorecard rules failed and the product capabilities):
+# the API reads those only for a caller whose token carries intel.read, and
+# withholds the section from any other. Four more views of a pack are granted above and
 # are not named again, for one resource holds one principal's grant on one
 # view: vw_data_quality_exceptions always, and vw_canonical_entity_current,
 # vw_fact_entity_relationships_current (the risks a design ties to the
@@ -1151,6 +1159,9 @@ resource "databricks_grant" "api_review_pack_views" {
     "vw_architecture_findings_current",
     "vw_architecture_finding_resources_current",
     "vw_application_decisions_current",
+    "vw_application_scorecards_current",
+    "vw_application_scorecard_findings_current",
+    "vw_application_product_capabilities_current",
     "vw_security_findings_current",
     ], var.api_expose_mcp ? [] : [
     "vw_canonical_entity_current",

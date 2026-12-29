@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-oci-autonomous-database",
+    "documents": [
+      "https://docs.oracle.com/en-us/iaas/api/#/en/database/20160918/AutonomousDatabase/"
+    ],
+    "capabilities": [
+      {
+        "id": "auto-scaling",
+        "name": "Auto Scaling",
+        "description": "Lets the database use more compute than its base when the load asks for it.",
+        "property": "isAutoScalingEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "local-standby",
+        "name": "Local Standby",
+        "description": "Keeps a standby in the same region with Autonomous Data Guard.",
+        "property": "isLocalDataGuardEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "cross-region-standby",
+        "name": "Cross-Region Standby",
+        "description": "Keeps a standby in another region with Autonomous Data Guard.",
+        "property": "isRemoteDataGuardEnabled",
+        "when": {"equals": true}
+      },
+      {
+        "id": "mutual-tls",
+        "name": "Mutual TLS",
+        "description": "Takes a connection only from a client that holds the database's wallet.",
+        "property": "isMtlsConnectionRequired",
+        "when": {"equals": true}
+      },
+      {
+        "id": "data-safe",
+        "name": "Data Safe",
+        "description": "Registers the database with Oracle Data Safe, which assesses its users and its settings.",
+        "property": "dataSafeStatus",
+        "when": {"equals": "REGISTERED"}
+      },
+      {
+        "id": "private-endpoint",
+        "name": "Private Endpoint",
+        "description": "Gives the database an address in a network of its owner.",
+        "property": "privateEndpoint"
+      }
+    ]
+  }
+}

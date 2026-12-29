@@ -21,7 +21,7 @@ application, the resources it runs on, the risks tied to it). Nothing is found
 by a name.
 
 The pack repeats the rows of the views. It keeps every column, a null as a
-null and a status word as the view wrote it; it adds no status, no score and
+null and a status word as the view wrote it; it adds no status, no score of its own and
 no verdict. To a row of a section found by several sets of IDs it adds one
 field, ``found_on``, which names the set. The only other text of its own is
 the questions and what each section says an absence of rows means, which come
@@ -112,10 +112,10 @@ INTEL_ATTRIBUTES: Tuple[str, ...] = (
 )
 STATEMENT = (
     "This pack repeats what the curated views hold of the application, each row with the "
-    "columns of its view. It approves nothing, rejects nothing and gives no score. A status "
-    "of None found, Not reported or Not read is the view's own word. A section with no row "
-    "is not by itself a finding of none: empty_means of the section says what no row means "
-    "there, and absence_read_from, where it is set, names the status that says whether "
+    "columns of its view. It approves nothing, rejects nothing and gives no score of its "
+    "own. A status of None found, Not reported or Not read is the view's own word. A section "
+    "with no row is not by itself a finding of none: empty_means of the section says what no "
+    "row means there, and absence_read_from, where it is set, names the status that says whether "
     "nothing was found, nothing was reported or the sources were not read. The one field "
     "the pack adds to a row is found_on, in the sections found by IDs: it names which IDs "
     "of searched_by the row was found by. Rows are found by the key and by IDs, never by a "

@@ -26,6 +26,8 @@ from ardoq_sync.canonical import (
     hosting_exposure_views,
     impact_coverage_sql,
     impact_coverage_views,
+    scorecard_capability_sql,
+    scorecard_capability_views,
     security_findings_views,
 )
 from ardoq_sync.canonical.exposure_and_assets import VR_ANOMALY_CODES
@@ -68,13 +70,14 @@ SECURITY_FINDINGS_VIEW = "vw_security_findings_current"
 RELATIONSHIPS_VIEW = gold_reconciliation.VIEW_RELATIONSHIPS_CURRENT
 EXPOSURES_VIEW = gold_reconciliation.VIEW_EXPOSURES_CURRENT
 # The views a reader of the shared grant is not given: each holds an address,
-# an account, an identity or what is installed where.
+# an account, an identity, what is installed where or what lacks a protection.
 EXPOSURE_ONLY_VIEWS = frozenset(
     {
         *data_flow_views.DATA_FLOW_DETAIL_VIEWS,
         *application_build_views.APPLICATION_BUILD_DETAIL_VIEWS,
         *hosting_exposure_views.HOSTING_EXPOSURE_DETAIL_VIEWS,
         *architecture_findings_views.ARCHITECTURE_FINDINGS_DETAIL_VIEWS,
+        *scorecard_capability_views.SCORECARD_CAPABILITY_DETAIL_VIEWS,
         SECURITY_FINDINGS_VIEW,
         EXPOSURES_VIEW,
     }
@@ -96,6 +99,7 @@ def declared_columns() -> Dict[str, Tuple[str, ...]]:
         application_build_views,
         data_flow_views,
         architecture_findings_views,
+        scorecard_capability_views,
     ):
         for view, columns in module.VIEW_COLUMNS.items():
             declared[view] = _names(columns)
@@ -551,6 +555,46 @@ class TestQuestionWords(unittest.TestCase):
         self.assertIsNone(found.where)
         self.assertEqual((found.match, found.match_column), (MATCH_ENTITY, APPLICATION_ID_COLUMN))
 
+    def test_the_words_of_the_scorecard_and_the_capabilities_are_the_views(self) -> None:
+        self.assertEqual(
+            self.words("product_capabilities", "capability_state"),
+            [scorecard_capability_sql.PARTLY_IN_USE, scorecard_capability_sql.NOT_LOOKED_FOR],
+        )
+        # A state every resource shares is an answer and no question.
+        self.assertEqual(
+            set(scorecard_capability_sql.CAPABILITY_STATES),
+            {
+                scorecard_capability_sql.IN_USE,
+                scorecard_capability_sql.NOT_IN_USE,
+                *self.words("product_capabilities", "capability_state"),
+            },
+        )
+        # A pack holds the rows of the application, and each of those is tied.
+        self.assertEqual(
+            self.words("scorecard_findings", "scorecard_tie"), [scorecard_capability_sql.TIED]
+        )
+        # The question starts with the word, so a scorecard tied to several asks it too.
+        (tie,) = [
+            rule
+            for rule in self.rules.questions
+            if (rule.section, rule.column) == ("scorecard_findings", "scorecard_tie")
+        ]
+        self.assertEqual(tie.match, WORD_STARTS)
+        self.assertEqual(
+            [
+                word
+                for word in scorecard_capability_sql.SCORECARD_TIES
+                if word.startswith(scorecard_capability_sql.TIED)
+            ],
+            [scorecard_capability_sql.TIED, scorecard_capability_sql.TIED_TO_SEVERAL],
+        )
+        for name in ("scorecard", "scorecard_findings", "product_capabilities"):
+            found = self.rules.section(name)
+            self.assertIsNone(found.where, name)
+            self.assertEqual(
+                (found.match, found.match_column), (MATCH_ENTITY, APPLICATION_ID_COLUMN), name
+            )
+
     def test_the_impact_words_are_the_views(self) -> None:
         self.assertEqual(
             self.words("impact_summary", "impact_status"), [impact_coverage_sql.NOT_READ]
@@ -632,6 +676,9 @@ class TestQuestionWords(unittest.TestCase):
                 ("untied_findings", architecture_findings_sql.UNTIED),
                 ("decisions", architecture_decisions.NOT_REPORTED),
                 ("untied_decisions", architecture_decisions_sql.UNTIED),
+                ("scorecard_findings", scorecard_capability_sql.TIED),
+                ("product_capabilities", scorecard_capability_sql.PARTLY_IN_USE),
+                ("product_capabilities", scorecard_capability_sql.NOT_LOOKED_FOR),
             },
         )
         # Every word the findings view writes that is no full count is asked

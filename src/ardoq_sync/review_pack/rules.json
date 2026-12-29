@@ -9,7 +9,7 @@
     {"part": "infrastructure", "title": "Infrastructure and internet exposure"},
     {"part": "data_flows", "title": "Data flows"},
     {"part": "impact", "title": "Impact"},
-    {"part": "findings", "title": "Policy findings, drift, decisions and risks"}
+    {"part": "findings", "title": "Policy findings, drift, decisions, scorecard and risks"}
   ],
   "idSets": [
     {
@@ -331,6 +331,27 @@
       "restricted": true,
       "absence": {"section": "hosting_and_exposure", "column": "exposure_status"},
       "emptyMeans": "No row here is not by itself a finding of none: the column exposure_status of the section hosting_and_exposure says whether nothing was found, nothing was reported or the sources were not read."
+    },
+    {
+      "section": "product_capabilities",
+      "part": "infrastructure",
+      "view": "vw_application_product_capabilities_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "provider", "resource_type",
+        "capability", "capability_state", "resources_in_use", "resources_not_in_use",
+        "resources_not_looked_for", "resources_without", "basis", "batch_id"
+      ],
+      "numbers": [
+        "resources_in_use", "resources_not_in_use", "resources_not_looked_for"
+      ],
+      "sort": ["provider", "resource_type", "capability"],
+      "basis": "basis",
+      "source": "provider",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row is not by itself a finding of none: the column coverage_status of the row product capabilities of the section review_coverage says whether no resource of the application is known or the sources were not read. A row whose capability_state is Not looked for counts resources whose capabilities nobody read, and says nothing of what they use. A state is what the document of a resource shows, not what a policy above it enforces."
     },
     {
       "section": "flow_coverage",
@@ -913,6 +934,65 @@
       "emptyMeans": "No row means every decision that was read is tied to an application. The rows are of the whole estate and of no application: untied_reason says why no identifier ties a decision to one. The column coverage_status of the row decisions of the section review_coverage says whether the decisions were read, and with Not read there no row here says nothing."
     },
     {
+      "section": "scorecard",
+      "part": "findings",
+      "view": "vw_application_scorecards_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "scorecard_tie",
+        "waf_reliability_score", "waf_security_score", "waf_cost_optimization_score",
+        "waf_operational_excellence_score", "waf_performance_efficiency_score", "waf_overall_score",
+        "nist_prevent_or_avoid_score", "nist_prepare_score", "nist_continue_score",
+        "nist_constrain_score", "nist_reconstitute_score", "nist_understand_score",
+        "nist_transform_score", "nist_re_architect_score", "nist_overall_score",
+        "waf_pillars_not_assessed", "nist_objectives_not_assessed", "nist_techniques_evidenced",
+        "rules_passed", "rules_failed", "rules_not_assessed", "assessed_percent",
+        "resources_scored", "scored_at", "basis", "source_system", "batch_id"
+      ],
+      "numbers": [
+        "waf_reliability_score", "waf_security_score", "waf_cost_optimization_score",
+        "waf_operational_excellence_score", "waf_performance_efficiency_score", "waf_overall_score",
+        "nist_prevent_or_avoid_score", "nist_prepare_score", "nist_continue_score",
+        "nist_constrain_score", "nist_reconstitute_score", "nist_understand_score",
+        "nist_transform_score", "nist_re_architect_score", "nist_overall_score", "rules_passed",
+        "rules_failed", "rules_not_assessed", "assessed_percent", "resources_scored"
+      ],
+      "lists": [
+        "waf_pillars_not_assessed", "nist_objectives_not_assessed", "nist_techniques_evidenced"
+      ],
+      "sort": ["application_enterprise_entity_id"],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row means the application was not scored: the column coverage_status of the row scorecard of the section review_coverage says whether the scoring was not read or no record that was scored carries the key of the application. In a row, an empty score is not assessed and never zero, and assessed_percent says how much of the rules could be judged. A score is what the rules worked out of the settings that were read. It is no approval and no decision."
+    },
+    {
+      "section": "scorecard_findings",
+      "part": "findings",
+      "view": "vw_application_scorecard_findings_current",
+      "match": {"by": "entity", "column": "application_enterprise_entity_id"},
+      "columns": [
+        "application_enterprise_entity_id", "application_key", "scorecard_tie", "rule_id",
+        "rule_title", "waf_pillar", "nist_technique", "nist_objectives", "rule_weight",
+        "failing_resources", "assessed_resources", "failing_sample", "remediation", "basis",
+        "source_system", "batch_id"
+      ],
+      "numbers": [
+        "rule_weight", "failing_resources", "assessed_resources"
+      ],
+      "lists": [
+        "nist_objectives"
+      ],
+      "sort": ["rule_id"],
+      "basis": "basis",
+      "source": "source_system",
+      "readIn": "batch_id",
+      "restricted": true,
+      "absence": {"section": "review_coverage", "column": "coverage_status"},
+      "emptyMeans": "No row does not mean that nothing fails. Read it with the section scorecard: with no row there the application was not scored, which the column coverage_status of the row scorecard of the section review_coverage says too, and rules_not_assessed there counts the rules that could not be judged. failing_sample names a few of the resources that fail a rule and failing_resources counts them all."
+    },
+    {
       "section": "security_findings",
       "part": "findings",
       "view": "vw_security_findings_current",
@@ -1120,7 +1200,7 @@
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
         "recovery targets", "cost", "policy findings", "drift findings",
-        "decisions"
+        "decisions", "scorecard", "product capabilities"
       ]
     },
     {
@@ -1133,7 +1213,7 @@
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
         "recovery targets", "cost", "policy findings", "drift findings",
-        "decisions"
+        "decisions", "scorecard", "product capabilities"
       ]
     },
     {
@@ -1146,7 +1226,7 @@
       "subjects": [
         "composition", "technology", "infrastructure", "exposure", "data flows", "ownership",
         "recovery targets", "cost", "policy findings", "drift findings",
-        "decisions"
+        "decisions", "scorecard", "product capabilities"
       ]
     },
     {
@@ -1376,6 +1456,36 @@
       "column": "decision_state",
       "word": "Not reported",
       "counted": true
+    },
+    {
+      "section": "scorecard",
+      "match": "list not empty",
+      "ask": "The rules could judge no resource of this application for the pillars that waf_pillars_not_assessed names, so the scorecard says nothing of them. How does the application meet each one?",
+      "column": "waf_pillars_not_assessed"
+    },
+    {
+      "section": "scorecard_findings",
+      "match": "starts with",
+      "ask": "Of the scorecard finding rows returned, {count} are of a rule that resources of this application fail: rule_title says which and remediation what would change it. For each, will it be corrected, or is there a reason it is right as it is?",
+      "column": "scorecard_tie",
+      "word": "Tied",
+      "counted": true
+    },
+    {
+      "section": "product_capabilities",
+      "match": "equals",
+      "ask": "Of the product capability rows returned, {count} are of a capability that some resources of a type use and others do not (capability_state Partly in use): resources_without names those that do not. Is the difference meant?",
+      "column": "capability_state",
+      "word": "Partly in use",
+      "counted": true
+    },
+    {
+      "section": "product_capabilities",
+      "match": "equals",
+      "ask": "Of the product capability rows returned, {count} are of a type of resource whose capabilities nobody looked for (capability_state Not looked for). Who can say how those resources are set up?",
+      "column": "capability_state",
+      "word": "Not looked for",
+      "counted": true
     }
   ],
   "notInPack": [
@@ -1390,6 +1500,10 @@
     {
       "what": "The allocated cost of the application is in the cost facts; the pack says only whether cost was read.",
       "readWith": "The tool get_finops_allocation, or the view vw_fact_entity_finops_current."
+    },
+    {
+      "what": "The scorecards and the rules failed of a key that no application holds: the tag of a resource names a key the CMDB does not have. The sections scorecard and scorecard_findings hold the rows of the application alone.",
+      "readWith": "The views vw_application_scorecards_current and vw_application_scorecard_findings_current, in the rows whose scorecard_tie is No application holds the key."
     }
   ]
 }

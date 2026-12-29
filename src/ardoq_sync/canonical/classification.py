@@ -33,6 +33,15 @@ view that counts applications counts it.
 from dataclasses import dataclass
 from typing import FrozenSet, List, Mapping, Optional, Tuple
 
+from ardoq_sync.architecture.scorecard_fields import (
+    FINDING_TYPE as SCORECARD_FINDING_TYPE,
+)
+from ardoq_sync.architecture.scorecard_fields import (
+    ROOT_TYPE as SCORECARD_SET_TYPE,
+)
+from ardoq_sync.architecture.scorecard_fields import (
+    SCORECARD_TYPE,
+)
 from ardoq_sync.architecture_decisions import DESIGN_DECISION_ID_PREFIX, DESIGN_DECISION_TYPE
 from ardoq_sync.architecture_findings import EVALUATION_TYPE, FINDING_TYPE, RECORD_ID_PREFIX
 from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS
@@ -55,7 +64,13 @@ from ardoq_sync.csdm import (
 )
 from ardoq_sync.lucid_design_attributes import KIND_FIELD as DESIGN_KIND_FIELD
 from ardoq_sync.models import ARCHITECTURE_METADATA_TYPES
-from ardoq_sync.source_descriptors import TRAIT_DRAWING, TRAIT_WORK, sources_with, table_tokens_with
+from ardoq_sync.source_descriptors import (
+    TRAIT_DRAWING,
+    TRAIT_STATEMENT,
+    TRAIT_WORK,
+    sources_with,
+    table_tokens_with,
+)
 
 CLOUD_ACCOUNT = "CLOUD_ACCOUNT"
 CLOUD_GROUPING = "CLOUD_GROUPING"
@@ -124,6 +139,9 @@ ARCHITECTURE_FINDING = "ARCHITECTURE_FINDING"
 # A decision of an architecture that ServiceNow or a design holds (ADR 0084): it
 # says something of what it governs and is no part of the estate.
 ARCHITECTURE_DECISION = "ARCHITECTURE_DECISION"
+# How an application scored and each rule it fails (ADR 0090): a statement of an
+# application, read from the records of the estate and no part of it.
+ARCHITECTURE_SCORECARD = "ARCHITECTURE_SCORECARD"
 OTHER = "OTHER"
 
 # Classes whose records identity resolution never matches.
@@ -135,6 +153,7 @@ UNMATCHED_CLASSES: Tuple[str, ...] = (
     SECURITY_FINDING,
     ARCHITECTURE_FINDING,
     ARCHITECTURE_DECISION,
+    ARCHITECTURE_SCORECARD,
 )
 # The type the cloud connectors give a finding's record
 # (ardoq_sync.security_findings.catalog.FINDING_TYPE), cleansed.
@@ -158,11 +177,19 @@ ARCHITECTURE_DECISION_TYPES: Tuple[str, ...] = (
     ARCHITECTURE_DECISION_TYPE.lower(),
     DESIGN_DECISION_TYPE.lower(),
 )
+# The types of the set of scorecards, of a scorecard and of a rule an application
+# fails (ADR 0090), cleansed.
+SCORECARD_TYPES: Tuple[str, ...] = (
+    SCORECARD_SET_TYPE.lower(),
+    SCORECARD_TYPE.lower(),
+    SCORECARD_FINDING_TYPE.lower(),
+)
 # Every type of a record that says something of the estate and is no part of it.
 FINDING_TYPES: Tuple[str, ...] = (
     SECURITY_FINDING_TYPE,
     *ARCHITECTURE_FINDING_TYPES,
     *ARCHITECTURE_DECISION_TYPES,
+    *SCORECARD_TYPES,
 )
 
 # Record ID prefixes and types as the connectors write them: architecture_as_code
@@ -355,7 +382,16 @@ DRAWING_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_DRAWING)
 # an application by a dog-tag, never matched to it and never part of it.
 WORK_SOURCES: Tuple[str, ...] = sources_with(TRAIT_WORK)
 WORK_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_WORK)
-NON_ESTATE_SOURCES: Tuple[str, ...] = (*DRAWING_SOURCES, "IriusRiskLibrary", *WORK_SOURCES)
+# Sources whose records are statements about applications, and their table tokens:
+# never matched, never related to anything and never part of the estate (ADR 0090).
+STATEMENT_SOURCES: Tuple[str, ...] = sources_with(TRAIT_STATEMENT)
+STATEMENT_TOKENS: Tuple[str, ...] = table_tokens_with(TRAIT_STATEMENT)
+NON_ESTATE_SOURCES: Tuple[str, ...] = (
+    *DRAWING_SOURCES,
+    "IriusRiskLibrary",
+    *WORK_SOURCES,
+    *STATEMENT_SOURCES,
+)
 METADATA_TYPES: Tuple[str, ...] = tuple(
     sorted(name.lower() for name in ARCHITECTURE_METADATA_TYPES)
 )
@@ -374,7 +410,8 @@ def not_a_drawing_sql(sources: str = "contributing_sources") -> str:
 def not_a_finding_sql(entity_type: str = "entity_type") -> str:
     """A predicate true of an entity that is no finding: no security finding
     (ADR 0048), no policy or drift finding or evaluation of an architecture
-    (ADR 0079) and no decision of one (ADR 0084). Each is an entity of its own,
+    (ADR 0079), no decision of one (ADR 0084) and no scorecard or rule failed of
+    an application (ADR 0090). Each is an entity of its own,
     many to a resource or to a design: counted with the estate it would
     outnumber it."""
     types = ", ".join(_text(name) for name in FINDING_TYPES)
@@ -411,6 +448,7 @@ DEFAULT_CLASSES: Mapping[str, str] = {
     "entrio": ORGANIZATION,
     "lucidchart": DIAGRAM_ELEMENT,
     "jira": DELIVERY_TOOL,
+    "architecturescorecard": ARCHITECTURE_SCORECARD,
 }
 
 

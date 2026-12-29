@@ -50,7 +50,7 @@ from ardoq_sync.canonical.application_build_sql import (
 )
 from ardoq_sync.canonical.data_flow_views import AMBIGUOUS, ATTRIBUTED, NOT_ATTRIBUTED
 from ardoq_sync.canonical.impact_coverage_views import VIEW_REVIEW_COVERAGE_CURRENT
-from ardoq_sync.impact_coverage.rules import AREA_DECISIONS
+from ardoq_sync.impact_coverage.rules import AREA_CAPABILITIES, AREA_DECISIONS, AREA_SCORECARD
 from ardoq_sync.models import ResourceNode
 
 Row = Dict[str, Any]
@@ -676,8 +676,9 @@ class TestTheSwitchOff(unittest.TestCase):
         )
         for name, rows in before.items():
             now = json.loads(json.dumps(self.scenario.named(name), default=str))
-            # The area of architecture decisions came after what was recorded.
-            now = [row for row in now if row.get("review_area") != AREA_DECISIONS]
+            # These areas came after what was recorded.
+            later = (AREA_DECISIONS, AREA_SCORECARD, AREA_CAPABILITIES)
+            now = [row for row in now if row.get("review_area") not in later]
             for row in now:
                 left = row.pop("things_not_read", None)
                 self.assertEqual(left, 0 if row.get("build_area") == REPOSITORY else None)

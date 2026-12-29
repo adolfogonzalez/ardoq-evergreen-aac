@@ -44,6 +44,17 @@ NODE_TAGS = {"orcl-containerengine": {"Cluster": CLUSTER, "NodeType": "oke-manag
 HOST = "gabc-paydb.adb.us-ashburn-1.oraclecloudapps.com"
 
 
+def sdk(**held: Any) -> SimpleNamespace:
+    """An item as Oracle's SDK gives it: its values by attribute, and the name its
+    API gives each."""
+
+    def named(attribute: str) -> str:
+        first, *others = attribute.split("_")
+        return first + "".join(word.capitalize() for word in others)
+
+    return SimpleNamespace(**held, attribute_map={name: named(name) for name in held})
+
+
 def database(**more: Any) -> SimpleNamespace:
     held: Dict[str, Any] = {
         "id": "ocid1.autonomousdatabase.oc1.iad.paydb",
@@ -52,12 +63,12 @@ def database(**more: Any) -> SimpleNamespace:
         "is_remote_data_guard_enabled": False,
         "kms_key_id": "ORACLE_MANAGED_KEY",
         "private_endpoint": None,
-        "connection_urls": SimpleNamespace(
+        "connection_urls": sdk(
             apex_url=f"https://{HOST}/ords/apex", ords_url=f"https://{HOST}/ords/"
         ),
         "admin_password": "never kept",
     }
-    return SimpleNamespace(**{**held, **more})
+    return sdk(**{**held, **more})
 
 
 def managed(ocid: str = CLUSTER, name: str = "pay", **endpoints: Any) -> SimpleNamespace:

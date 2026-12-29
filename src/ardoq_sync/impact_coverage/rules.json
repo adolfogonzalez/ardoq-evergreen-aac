@@ -56,7 +56,9 @@
     {"area": "cost", "kind": "finops", "sources": []},
     {"area": "policy findings", "kind": "records", "sources": ["ArchitectureAsCode"]},
     {"area": "drift findings", "kind": "records", "sources": ["ArchitectureAsCode"]},
-    {"area": "decisions", "kind": "records", "sources": ["ServiceNow", "ArchitectureAsCode"]}
+    {"area": "decisions", "kind": "records", "sources": ["ServiceNow", "ArchitectureAsCode"]},
+    {"area": "scorecard", "kind": "records", "sources": ["ArchitectureScorecard"]},
+    {"area": "product capabilities", "kind": "records", "sources": ["Azure", "AWS", "GCP", "OCI", "VMware"]}
   ],
   "taggedSources": ["Azure", "AWS", "GCP", "OCI", "VMware", "Kubernetes"],
   "crossSourceLinks": [

@@ -395,8 +395,7 @@ class TreeCopy:
         # A source the canonical model keeps no tables for
         # (``Source.canonical``). The product reference is built from the other
         # trees; the canonical model holds those, and a second copy of their
-        # products would count them twice. A scorecard is a statement about an
-        # application, not a part of the estate (ADR 0050).
+        # products would count them twice.
         described = SOURCES_BY_NAME.get(source)
         if described is not None and not described.canonical:
             return True

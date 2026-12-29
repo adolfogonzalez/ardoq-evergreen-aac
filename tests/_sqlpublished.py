@@ -51,6 +51,7 @@ import _findings_records as findings_records
 import _flow_records as flow_records
 import _hosting_records as hosting_records
 import _library_records as library_records
+import _scorecard_records as scorecard_records
 import test_canonical_ai_governance as ai_fixtures
 import test_canonical_cloud_network_views as network_fixtures
 import test_canonical_exposure_and_assets as asset_fixtures
@@ -477,6 +478,9 @@ def estate(step: int) -> Dict[str, List[object]]:
     )
     # A record with neither an ID nor a name is set aside, and the quarantine view says so.
     unnamed = {"resource_type": "database"}
+    # Four applications, what the products of three do on every cloud and the
+    # scorecards the run made of them (ADR 0090).
+    scored = scorecard_records.estate()
     return {
         "ServiceNow": owned(
             [
@@ -502,6 +506,7 @@ def estate(step: int) -> Dict[str, List[object]]:
                 # The decisions that govern some of these, and one that governs
                 # nothing that was read (ADR 0084).
                 *decision_records.published(),
+                *scored["ServiceNow"],
             ]
         ),
         # The messaging services of one region, as the source stages them with
@@ -521,6 +526,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             *cloud_flow_records.instances(),
             # A database whose host name AWS states (ADR 0083).
             *cloud_flow_records.stated_host()["AWS"],
+            *scored["AWS"],
         ],
         "Azure": [
             *ai["Azure"],
@@ -542,6 +548,7 @@ def estate(step: int) -> Dict[str, List[object]]:
             *cloud_flow_records.stated_host()["Azure"],
             # What two applications a design alone declares run on (ADR 0079).
             *findings_records.published_resources(),
+            *scored["Azure"],
         ],
         "GCP": [
             *other_cloud(
@@ -550,7 +557,8 @@ def estate(step: int) -> Dict[str, List[object]]:
                 {"full_name": finding_fixtures.GCP_BUCKET},
                 finding_fixtures.gcp_finding(),
                 day,
-            )
+            ),
+            *scored["GCP"],
         ],
         "OCI": [
             *other_cloud(
@@ -559,7 +567,8 @@ def estate(step: int) -> Dict[str, List[object]]:
                 {"oci_id": finding_fixtures.OCI_BUCKET},
                 finding_fixtures.oci_problem(),
                 day,
-            )
+            ),
+            *scored["OCI"],
         ],
         # With two elements of a design and the flow a file declares between
         # them, so the declared protocol is published beside a value (ADR 0074),
@@ -594,7 +603,9 @@ def estate(step: int) -> Dict[str, List[object]]:
             hosted_machine(step),
             *flow_records.machines(),
             *build_records.machines(),
+            *scored["VMware"],
         ],
+        scorecard_records.SCORES: [*scored[scorecard_records.SCORES]],
         # The repositories of that application and the workload that runs its images.
         "GitHub": [*build_records.code(), *library_records.code()],
         # An identity and the API it is granted: a permission, and no flow.

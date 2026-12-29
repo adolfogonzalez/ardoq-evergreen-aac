@@ -505,7 +505,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
             *PRODUCT_CAPABILITY_ATTRIBUTES,
         ),
     ),
-    (("AWS", "Azure", "VMware"), ("product_capabilities",)),
+    (("AWS", "Azure", "GCP", "OCI", "VMware"), ("product_capabilities",)),
     # HCP Terraform's workspaces and managed resources, and on a resource of a
     # provider whose resources Terraform's state names, the code that manages it
     # (ADR 0042).

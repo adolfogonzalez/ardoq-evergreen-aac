@@ -42,9 +42,9 @@ decision supersedes an earlier one rather than editing it.
 | [0034](0034-jira-connector.md) | Read Jira projects and epics as work on the estate, tied to an application by a label | Accepted |
 | [0035](0035-databricks-on-any-cloud.md) | Sign in to a Databricks workspace on any cloud, and read a workspace as a source | Accepted |
 | [0036](0036-kubernetes-applications-as-a-source.md) | Read the applications of a Kubernetes cluster of any flavour as a source | Accepted |
-| [0037](0037-product-reference-architectures-from-the-inventory.md) | Draw each technology product's reference architecture from the inventory, at two C4 levels | Accepted |
+| [0037](0037-product-reference-architectures-from-the-inventory.md) | Draw each technology product's reference architecture from the inventory, at two C4 levels | Accepted; note 2026-12-29 (0090) |
 | [0038](0038-gcp-resource-manager-tags.md) | Read GCP Resource Manager tags, inherited ones included, from the search already made | Accepted |
-| [0039](0039-vmware-product-capabilities.md) | Read VMware product capabilities from what the vCenter REST API returns, and make a cluster a product | Accepted |
+| [0039](0039-vmware-product-capabilities.md) | Read VMware product capabilities from what the vCenter REST API returns, and make a cluster a product | Accepted; note 2026-12-29 (0090) |
 | [0040](0040-one-description-of-every-source.md) | Describe every source once and build the lists from the description | Accepted |
 | [0041](0041-sources-declared-in-a-mapping-file.md) | Declare a source of paged listings in a mapping file read by one reader, HCP Terraform first | Accepted |
 | [0042](0042-read-only-resource-ids-from-terraform-state.md) | Read only resource IDs from Terraform state, and link managed resources to cloud resources | Accepted |
@@ -55,7 +55,7 @@ decision supersedes an earlier one rather than editing it.
 | [0047](0047-entra-id-identity-and-access-as-metadata.md) | Read Microsoft Entra ID identity and access as metadata: app registrations, service principals, credential dates, permissions and Conditional Access coverage | Accepted |
 | [0048](0048-cloud-security-findings-on-the-resources-they-name.md) | Read each cloud's security findings onto the resources they name | Accepted |
 | [0049](0049-network-exposure-from-the-cloud-inventories.md) | Read whether the internet reaches a cloud resource from the inventories the connectors already read | Accepted; note 2026-12-26 (0076) |
-| [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted |
+| [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted; note 2026-12-29 (0090) |
 | [0051](0051-data-stores-stamped-from-one-rules-file.md) | Say what a data architect acts on, on every data store, from one rules file | Accepted |
 | [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted; note 2026-12-28 (0087) |
 | [0053](0053-vmware-platform-properties-from-the-vi-json-api.md) | Read VMware platform properties from vCenter's Virtual Infrastructure JSON API | Accepted; note 2026-12-20 |
@@ -83,7 +83,7 @@ decision supersedes an earlier one rather than editing it.
 | [0075](0075-publish-how-an-application-is-built.md) | Publish how an application is built, with what is declared beside what was discovered | Accepted; notes 2026-12-26, 2026-12-27 (0082, 0083) |
 | [0076](0076-say-where-an-application-runs-and-what-is-exposed.md) | Say where an application runs and what is exposed, and never call unread closed | Accepted; notes 2026-12-26 (warehouse run), 2026-12-27 (0083) |
 | [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
-| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082, 0083) |
+| [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082, 0083), 2026-12-28 (live run), 2026-12-29 (0090) |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
 | [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083), 2026-12-28 (0087, live run on AWS), 2026-12-29 (0089) |
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
@@ -92,9 +92,10 @@ decision supersedes an earlier one rather than editing it.
 | [0084](0084-show-the-decisions-that-govern-an-application.md) | Show the decisions that govern an application, and never what they say | Accepted |
 | [0085](0085-keep-what-servicenow-holds-back.md) | Keep what ServiceNow holds back | Accepted |
 | [0086](0086-one-component-for-each-real-thing.md) | One component for each real thing | Accepted |
-| [0087](0087-read-every-cloud-for-the-same-facts.md) | Read every cloud for the same facts | Accepted |
+| [0087](0087-read-every-cloud-for-the-same-facts.md) | Read every cloud for the same facts | Accepted; note 2026-12-29 (0090) |
 | [0088](0088-keep-every-protection-while-deletion-is-off.md) | Keep every protection while deletion is off | Accepted |
 | [0089](0089-read-the-calls-of-kubernetes-workloads-from-datadog.md) | Read the calls of Kubernetes workloads from Datadog, tied by what a workload states of itself | Accepted |
+| [0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md) | Give the review the scorecards and the product capabilities, on every cloud | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

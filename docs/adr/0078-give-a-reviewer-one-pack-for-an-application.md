@@ -581,3 +581,12 @@ list and of a map reads back as the view holds it; and a read that is
 cancelled stops its statement. How long a pack takes is in ADR 0083. A schema
 or a session with another collation than the default was not tried. No
 decision of this record changes.
+
+## Note, 2026-12-29: the scorecard and the product capabilities (ADR 0090)
+
+[ADR 0090](0090-give-the-review-the-scorecards-and-the-product-capabilities.md) adds the
+sections `product_capabilities` to the part `infrastructure` and `scorecard` and
+`scorecard_findings` to the part `findings`: forty-four sections of thirty-two
+views, and four question rules, thirty-seven in all. The pack still works out no
+score. It shows the one the rules gave the application, so its statement now says
+that it gives no score of its own.

@@ -493,6 +493,10 @@ class TestDiagramClasses(unittest.TestCase):
                 # Nor is a decision about it (ADR 0084).
                 ("decision", ["ServiceNow"], None, "architecturedecision"),
                 ("design-decision", ["ArchitectureAsCode"], None, "architecture decision record"),
+                # Nor is how an application scored (ADR 0090): by its source, whatever
+                # the type says, and by its type, whatever the source.
+                ("card", ["ArchitectureScorecard"], None, None),
+                *((f"card-{kind}", ["AWS"], None, kind) for kind in classes.SCORECARD_TYPES),
                 ("bucket", ["AWS"], None, "aws-s3-bucket"),
             ],
         )
@@ -512,7 +516,14 @@ class TestUnmatchedClasses(unittest.TestCase):
         filtered = {t for t in SOURCE_TABLE_TOKENS.values() if classes.has_unmatched_classes(t)}
         clouds = {"aws", "azure", "gcp", "oci"}
         self.assertEqual(
-            filtered, {"architectureascode", "iriusrisklibrary", "servicenow", *clouds}
+            filtered,
+            {
+                "architectureascode",
+                "architecturescorecard",
+                "iriusrisklibrary",
+                "servicenow",
+                *clouds,
+            },
         )
         self.assertIsNone(classes.matchable_sql("vmware"))
 
@@ -560,7 +571,8 @@ class TestUnmatchedClasses(unittest.TestCase):
         self.assertEqual(KEYS_REFRESH.count(f"{dog_tag} IN ('TECHNOLOGY_STANDARD')"), 1)
         self.assertIn(
             "NOT IN ('KNOWLEDGE_BASE', 'RISK', 'REFERENCE_PATTERN', 'TECHNOLOGY_STANDARD', "
-            "'SECURITY_FINDING', 'ARCHITECTURE_FINDING', 'ARCHITECTURE_DECISION')",
+            "'SECURITY_FINDING', 'ARCHITECTURE_FINDING', 'ARCHITECTURE_DECISION', "
+            "'ARCHITECTURE_SCORECARD')",
             filter_sql,
         )
 

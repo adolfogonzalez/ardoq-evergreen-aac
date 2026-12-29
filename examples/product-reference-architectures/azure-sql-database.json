@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "product": {
+    "id": "product-azure-sql-database",
+    "documents": [
+      "https://learn.microsoft.com/azure/templates/microsoft.sql/servers/databases",
+      "https://learn.microsoft.com/azure/azure-sql/database/high-availability-sla-local-zone-redundancy"
+    ],
+    "capabilities": [
+      {
+        "id": "high-availability",
+        "name": "Zone Redundancy",
+        "description": "Spreads the replicas of the database across availability zones, so it outlives the loss of one.",
+        "property": "zoneRedundant",
+        "when": {"equals": true}
+      },
+      {
+        "id": "read-scale-out",
+        "name": "Read Scale-Out",
+        "description": "Sends connections that only read to a read-only replica in the same region.",
+        "property": "readScale",
+        "when": {"equals": "Enabled"}
+      },
+      {
+        "id": "database-customer-managed-key",
+        "name": "Database-Level Customer-Managed Key",
+        "description": "Encrypts this database with a key vault key of its own. A key set on its server is not shown here.",
+        "property": "encryptionProtector"
+      },
+      {
+        "id": "ledger",
+        "name": "Ledger",
+        "description": "Keeps every table as a ledger table, so a change to its history can be proved.",
+        "property": "isLedgerOn",
+        "when": {"equals": true}
+      },
+      {
+        "id": "auto-pause",
+        "name": "Automatic Pause",
+        "description": "Pauses a serverless database after the minutes its owner names without a connection.",
+        "property": "autoPauseDelay",
+        "when": {"atLeast": 1}
+      }
+    ]
+  }
+}

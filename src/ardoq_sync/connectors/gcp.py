@@ -3,6 +3,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from ardoq_sync.architecture.product_capabilities import CapabilityLibrary, stated_capabilities
 from ardoq_sync.architecture.resiliency_evidence import RESILIENCY_SOURCE_FIELDS, select_fields
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
@@ -14,7 +15,7 @@ from ardoq_sync.connectors import (
     network_exposure,
 )
 from ardoq_sync.connectors.base import SourceConnector
-from ardoq_sync.connectors.estate_reads import CloudEstateReads
+from ardoq_sync.connectors.estate_reads import CapabilityReads, CloudEstateReads
 from ardoq_sync.connectors.gcp_connections import (
     INSTANCE_TYPE,
     GcpConnectionReader,
@@ -103,7 +104,7 @@ DEPTH_LOCATION = 1
 DEPTH_ASSET = 2
 
 
-class GCPConnector(CloudEstateReads, FindingsReader):
+class GCPConnector(CloudEstateReads, CapabilityReads, FindingsReader):
     """Connector for GCP resources via Cloud Asset Inventory."""
 
     # Bounds the search, which pages itself, against a project or a server that
@@ -249,6 +250,7 @@ class GCPConnector(CloudEstateReads, FindingsReader):
             network = self.network_on()
             runs_as = self.identity_on()
             messaging = messaging_rules() if self.messaging_on() else None
+            library = self.capability_library()
             if field_mask_pb2 is not None:
                 # The result's own state costs no request: it is one more field of
                 # the page already asked for (ADR 0033).
@@ -305,6 +307,8 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                 hosts = self._stated_hosts(resource)
                 if hosts:
                     result[STATED_HOSTS_FIELD] = hosts
+                # From the document the page already holds: no request (ADR 0090).
+                result.update(self._capabilities(library, resource))
                 if tags:
                     result[TAGS_RECORD] = gcp_tags.as_record(gcp_tags.resource_tags(resource))
                 if runs_as:
@@ -401,6 +405,18 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         document = self._document_fields(resource, (), lambda held, _: dict(held))
         return stated_hosts(self.source_name, kind, document)
 
+    def _capabilities(self, library: CapabilityLibrary, resource: Any) -> Dict[str, Any]:
+        """The capabilities the resource's own document shows in use and those
+        looked for; nothing where the library does not describe its product."""
+        kind = str(resource.asset_type)
+        if library.defined(self.source_name, kind) is None:
+            return {}
+        return self._document_fields(
+            resource,
+            (),
+            lambda document, _: dict(library.stated(self.source_name, kind, document)),
+        )
+
     @classmethod
     def _resiliency_fields(cls, resource: Any) -> Dict[str, Any]:
         return cls._document_fields(resource, RESILIENCY_SOURCE_FIELDS["gcp"], select_fields)
@@ -431,6 +447,7 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         hosts = asset.get(STATED_HOSTS_FIELD)
         if is_json_array(hosts) and hosts:
             extra[STATED_HOSTS_FIELD] = list(hosts)
+        extra.update(stated_capabilities(asset))
         said = asset.get(MESSAGING_RECORD)
         if is_json_object(said):
             extra.update(said)

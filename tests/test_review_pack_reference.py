@@ -505,7 +505,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
             for row in sections["review_coverage"]["rows"]
         }
         self.assertEqual(served, of_view)
-        self.assertEqual(len(served), 11)
+        self.assertEqual(len(served), 13)
         # The estate holds an area in each of three states, and the pack keeps them apart.
         self.assertGreaterEqual(len(set(served.values())), 3)
         self.assertIn("Not read", served.values())
@@ -553,13 +553,15 @@ class TestThePackEqualsTheViews(unittest.TestCase):
         # comparison of ADR 0065 or by the drift comparison of ADR 0079, the
         # impact was found with a source unread, its technologies and
         # repositories hold what only one side states, and no flow of its design
-        # crosses one connection the design declares (ADR 0083).
+        # crosses one connection the design declares (ADR 0083). The run did not
+        # score, and nobody looked for a capability (ADR 0090).
         self.assertEqual(
             collections.Counter(question["section"] for question in pack["questions"]),
             {
-                "review_coverage": 7,
+                "review_coverage": 9,
                 "technologies": 4,
                 "repositories": 2,
+                "product_capabilities": 1,
                 "impact_summary": 2,
                 "flows_out": 1,
                 "design_comparison": 1,
@@ -598,7 +600,7 @@ class TestThePackEqualsTheViews(unittest.TestCase):
 
 class TestWhatBuildingAPackDoes(unittest.TestCase):
     def test_it_runs_one_statement_a_section_and_sends_ardoq_nothing(self) -> None:
-        self.assertEqual(len(RULES.sections), 41)
+        self.assertEqual(len(RULES.sections), 44)
         run = the_run()
         # No set of the reference application holds more IDs than one
         # statement binds, so each section that is read is one statement; a
@@ -788,10 +790,10 @@ class TestAMaskedReader(unittest.TestCase):
         pack = set(RULES.views())
         self.assertLessEqual(pack, gold)
         # Of the Gold views of the platform the API and the MCP tools served
-        # nine; a pack reads four of those and twenty-five that only SQL reached.
-        self.assertEqual((len(gold), len(served)), (54, 9))
+        # nine; a pack reads four of those and twenty-eight that only SQL reached.
+        self.assertEqual((len(gold), len(served)), (57, 9))
         self.assertEqual(pack & served, {ENTITIES, FINDINGS, RELATIONSHIPS, EXPOSURES})
-        self.assertEqual(len(pack - served), 25)
+        self.assertEqual(len(pack - served), 28)
         self.assertEqual(len(gold - served - pack), 20)
 
     def test_a_member_of_the_group_is_served_the_values_as_they_are(self) -> None:
@@ -831,7 +833,7 @@ class TestAMaskedReader(unittest.TestCase):
         # of an earlier section included: the masked ID of one view is the
         # masked ID of every other.
         self.assertEqual({name for name, count in returned.items() if not count}, set())
-        self.assertEqual(len(returned), 39)
+        self.assertEqual(len(returned), 42)
         for name, section in sections_of(masked).items():
             for stated in section.get("searched_by") or ():
                 with self.subTest(section=name, ids=stated["ids"]):
@@ -850,7 +852,7 @@ class TestAMaskedReader(unittest.TestCase):
 
     def test_the_scope_and_the_masking_are_two_checks(self) -> None:
         pack = self.pack(member=False, restricted=False)
-        self.assertEqual(len(pack["withheld"]), 11)
+        self.assertEqual(len(pack["withheld"]), 13)
         text = json.dumps(pack, default=str)
         for secrets in self.secrets.values():
             for secret in secrets:

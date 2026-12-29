@@ -916,6 +916,18 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         adr="ADR 0084",
     ),
     Evidence(
+        "The scorecards and the product capabilities in the review",
+        (
+            "test_canonical_scorecards.py",
+            "test_cloud_capabilities.py",
+            "test_masked_scorecards.py",
+        ),
+        "The capabilities of Google Cloud, Oracle Cloud and the databases of AWS and Azure read "
+        "from the clouds, the grant on Oracle buckets, and the views on a warehouse",
+        "The field `Product_Capabilities` filled for the two clouds",
+        adr="ADR 0090",
+    ),
+    Evidence(
         "One component for the records several sources hold of one thing",
         ("test_merged_records_run.py", "test_merged_records.py", "test_fold_plan.py"),
         "The matches of an estate that is in use",

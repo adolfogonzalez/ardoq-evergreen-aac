@@ -421,7 +421,7 @@ class BoardQueriesTest(unittest.TestCase):
         }
         told = self.answered("Which areas of a review")
         self.assertEqual({r["review_area"]: r["coverage_status"] for r in told}, held)
-        self.assertEqual(len(told), 11)
+        self.assertEqual(len(told), 13)
 
     def test_where_an_application_runs_is_told_with_what_is_exposed(self) -> None:
         run = the_run_with_runtime()

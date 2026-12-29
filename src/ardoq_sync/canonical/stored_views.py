@@ -23,6 +23,7 @@ from ardoq_sync.canonical import data_flow_views as flows
 from ardoq_sync.canonical import hosting_exposure_sql as exposure
 from ardoq_sync.canonical import hosting_exposure_views as hosting
 from ardoq_sync.canonical import impact_coverage_sql as impact
+from ardoq_sync.canonical import scorecard_capability_sql as scorecard
 from ardoq_sync.canonical.application_build_views import (
     VIEW_APPLICATION_BUILD_COVERAGE_CURRENT,
     VIEW_APPLICATION_COMPONENTS_CURRENT,
@@ -101,6 +102,9 @@ STORED_VIEWS: Tuple[StoredView, ...] = (
         },
     ),
     StoredView(decisions.VIEW_APPLICATION_DECISIONS_CURRENT),
+    StoredView(scorecard.VIEW_APPLICATION_SCORECARDS_CURRENT),
+    StoredView(scorecard.VIEW_APPLICATION_SCORECARD_FINDINGS_CURRENT),
+    StoredView(scorecard.VIEW_APPLICATION_PRODUCT_CAPABILITIES_CURRENT),
     StoredView(VIEW_RECOVERY_OBJECTIVES_CURRENT),
     # It holds the resources of the newest batch against the hosting view.
     StoredView(
