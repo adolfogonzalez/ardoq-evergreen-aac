@@ -63,7 +63,15 @@ from ardoq_sync.connectors.kubernetes_nodes import (
     CLOUD_NODES_UNNAMED_FIELD,
     CLOUD_PROVIDER_FIELD,
 )
-from ardoq_sync.connectors.managed_clusters import address, held_endpoints, held_node_group
+from ardoq_sync.connectors.managed_clusters import (
+    OCI_CLUSTER_TAG,
+    OCI_CLUSTER_TYPE,
+    SYSTEM_TAGS_FIELD,
+    address,
+    held_endpoints,
+    held_name,
+    held_node_group,
+)
 from ardoq_sync.kubernetes_attributes import CLUSTER_FIELD
 from ardoq_sync.models import ResourceNode
 from ardoq_sync.source_descriptors import KUBERNETES_SOURCE as KUBERNETES_SOURCE
@@ -84,6 +92,8 @@ Pushed = Mapping[str, Sequence[ResourceNode]]
 
 CLOUD_LINK_STATUS_FIELD = "cloud_link_status"
 CLOUD_CLUSTER_NAME_FIELD = "cloud_cluster_name"
+# The ID behind that name, where two clusters of one place may share a name.
+CLOUD_CLUSTER_ID_FIELD = "cloud_cluster_id"
 CLOUD_NODES_LINKED_FIELD = "cloud_nodes_linked"
 LINKED = "Linked"
 PARTLY_LINKED = "Partly linked"
@@ -136,8 +146,8 @@ def _gcp_same_place(instance: ResourceNode, cluster: ResourceNode) -> bool:
     return _gcp_region(machine.group(2)) == _gcp_region(managed.group(2))
 
 
-def _aws_same_place(instance: ResourceNode, cluster: ResourceNode) -> bool:
-    """One region of the account the source reads."""
+def _same_region(instance: ResourceNode, cluster: ResourceNode) -> bool:
+    """One region of the account or tenancy the source reads."""
     region = _lower(instance, "region")
     return bool(region) and region == _lower(cluster, "region")
 
@@ -162,6 +172,10 @@ def _azure_identifier(cluster: ResourceNode) -> str:
     return _text(cluster, "azure_id").rstrip("/").rpartition("/")[2]
 
 
+def _oci_identifier(cluster: ResourceNode) -> str:
+    return _text(cluster, "oci_id")
+
+
 @dataclass(frozen=True)
 class ManagedService:
     """How a provider's inventory shows a managed cluster: the resource type it is
@@ -180,13 +194,19 @@ class ManagedService:
     node_group: bool = False
     # Other resource types of the provider that keep their nodes the same way.
     more_cluster_types: Tuple[str, ...] = ()
+    # The fields of an instance the tags are looked for in.
+    tag_fields: Tuple[str, ...] = ("tags", "labels")
+    # Whether the identifier is no name a person knows: the name shown is then
+    # the cluster's own, and the identifier is kept beside it.
+    by_id: bool = False
 
 
 # Each row as seen live in that provider's inventory. A key that starts ``aws:``
 # is reserved to AWS, and no user can set it; ``eks:cluster-name`` is an ordinary
 # tag and is not read. Google's labels can be set by whoever may label an
 # instance, so a mark says only which cluster must confirm the instance, never
-# that it did. AKS says which resource group a cluster keeps its nodes in.
+# that it did. AKS says which resource group a cluster keeps its nodes in. Oracle
+# Cloud sets a system tag that holds the cluster's OCID.
 MANAGED_SERVICES: Mapping[str, ManagedService] = {
     "gcp": ManagedService(
         "container.googleapis.com/cluster",
@@ -196,7 +216,7 @@ MANAGED_SERVICES: Mapping[str, ManagedService] = {
         ("goog-gke-node",),
     ),
     "aws": ManagedService(
-        "aws-eks-cluster", _aws_identifier, _aws_same_place, ("aws:eks:cluster-name",)
+        "aws-eks-cluster", _aws_identifier, _same_region, ("aws:eks:cluster-name",)
     ),
     "azure": ManagedService(
         "microsoft.containerservice/managedclusters",
@@ -209,8 +229,15 @@ MANAGED_SERVICES: Mapping[str, ManagedService] = {
         # 0065; from Microsoft's reference, not live).
         more_cluster_types=(ARO_CLUSTER_TYPE, ARO_HCP_CLUSTER_TYPE),
     ),
+    "oci": ManagedService(
+        OCI_CLUSTER_TYPE,
+        _oci_identifier,
+        _same_region,
+        (OCI_CLUSTER_TAG,),
+        tag_fields=(SYSTEM_TAGS_FIELD,),
+        by_id=True,
+    ),
 }
-_TAG_FIELDS = ("tags", "labels")
 
 
 @dataclass
@@ -264,7 +291,8 @@ class CloudFooting:
     linked to and how many nodes stand on them, the managed cluster when the
     inventory confirms it with its name, the IDs the inventory holds no machine
     under, and the IDs of a managed cluster's instances that were not confirmed
-    to be this cluster's."""
+    to be this cluster's. ``cluster_id`` is set where the name is not the
+    provider's own identifier (OCI, whose clusters may share a name)."""
 
     instances: Tuple[ResourceNode, ...]
     cluster_name: Optional[str]
@@ -272,6 +300,7 @@ class CloudFooting:
     missing: Tuple[str, ...] = ()
     nodes_found: int = 0
     unconfirmed: Tuple[str, ...] = ()
+    cluster_id: Optional[str] = None
 
     @property
     def targets(self) -> Tuple[ResourceNode, ...]:
@@ -320,8 +349,8 @@ def _incomplete(node: ResourceNode, nodes_named: int) -> bool:
     )
 
 
-def _tags(instance: ResourceNode) -> List[Mapping[str, object]]:
-    held = [instance.extra_fields.get(name) for name in _TAG_FIELDS]
+def _tags(service: ManagedService, instance: ResourceNode) -> List[Mapping[str, object]]:
+    held = [instance.extra_fields.get(name) for name in service.tag_fields]
     return [tags for tags in held if is_mapping(tags)]
 
 
@@ -331,7 +360,7 @@ def _cluster_name(service: ManagedService, instances: Sequence[ResourceNode]) ->
     names = set[str]()
     for instance in instances:
         marks = set[str]()
-        for tags in _tags(instance):
+        for tags in _tags(service, instance):
             for key in service.name_tags:
                 value: object = tags.get(key)
                 if isinstance(value, str) and value:
@@ -346,7 +375,7 @@ def _is_marked(
     service: ManagedService, instance: ResourceNode, clusters: Sequence[ResourceNode]
 ) -> bool:
     """Whether the inventory shows ``instance`` to be a managed cluster's node."""
-    for tags in _tags(instance):
+    for tags in _tags(service, instance):
         if any(key in tags for key in (*service.name_tags, *service.mark_tags)):
             return True
     if not service.node_group:
@@ -428,8 +457,18 @@ def cloud_footing(node: ResourceNode, inventory: CloudInventory) -> Optional[Clo
     if managed and cluster is None:
         return CloudFooting((), None, None, tuple(missing), 0, tuple(found_ids))
     service = MANAGED_SERVICES.get(provider)
-    name = service.identifier(cluster) if service is not None and cluster is not None else None
-    return CloudFooting(instances, name, cluster, tuple(missing), nodes_found)
+    if service is None or cluster is None:
+        return CloudFooting(instances, None, None, tuple(missing), nodes_found)
+    identifier = service.identifier(cluster)
+    name = held_name(cluster.extra_fields) if service.by_id else ""
+    return CloudFooting(
+        instances,
+        name or identifier,
+        cluster,
+        tuple(missing),
+        nodes_found,
+        cluster_id=identifier if service.by_id else None,
+    )
 
 
 def _status(node: ResourceNode, footing: CloudFooting, linking: bool) -> str:
@@ -473,6 +512,8 @@ def stamp_cloud_footing(
         fields[CLOUD_LINK_STATUS_FIELD] = _status(node, footing, linking)
         if footing.cluster_name is not None:
             fields[CLOUD_CLUSTER_NAME_FIELD] = footing.cluster_name
+        if footing.cluster_id is not None:
+            fields[CLOUD_CLUSTER_ID_FIELD] = footing.cluster_id
         found += bool(footing.targets)
     return found
 

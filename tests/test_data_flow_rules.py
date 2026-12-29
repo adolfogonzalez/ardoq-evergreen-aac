@@ -194,6 +194,8 @@ class TestWhatWasLookedForAndWhatIsBounded(unittest.TestCase):
                 # The state every reader of a cloud's logs writes (ADR 0080).
                 ("AWS", observed.STATUS_FIELD),
                 ("Azure", observed.STATUS_FIELD),
+                ("GCP", observed.STATUS_FIELD),
+                ("OCI", observed.STATUS_FIELD),
             ],
         )
         self.assertEqual(held.host_classes, ("Infrastructure CI",))

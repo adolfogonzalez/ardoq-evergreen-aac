@@ -253,3 +253,13 @@ not handle:
 - Node pools and nodes are fields of the cluster, not components. Managed
   add-ons are not read: each cloud serves them from an API of its own, with
   permissions of its own, and they are left to a later decision.
+
+## Note, 2026-12-28: Oracle Kubernetes Engine read live
+
+A cluster of Oracle Kubernetes Engine was read on 2026-12-28, as shipped but for
+its address, and linked to its record in the Oracle Cloud inventory (ADR 0087).
+The points above that say it is not verified no longer hold. Its node names its
+instance by a bare OCID and carries `oci.oraclecloud.com/node.info.managed`, not
+the fault-domain label; its instance names the cluster in a system tag. The
+cluster is linked by its OCID, kept beside its name, and `Linked` means what it
+does for the others: the address was compared.

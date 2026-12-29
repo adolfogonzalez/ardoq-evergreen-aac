@@ -11,6 +11,7 @@ import logging
 import re
 from typing import (
     TYPE_CHECKING,
+    Callable,
     Dict,
     Iterable,
     List,
@@ -18,6 +19,7 @@ from typing import (
     NamedTuple,
     Optional,
     Tuple,
+    TypeVar,
     Union,
 )
 
@@ -35,6 +37,7 @@ from ardoq_sync.canonical.layout import (
     CanonicalSchemas,
 )
 from ardoq_sync.csdm import AI_APPLICATION_CLASS, AI_FUNCTION_CLASS, INFRASTRUCTURE_CLASSES
+from ardoq_sync.data_flows.log_names import Dataset, OciLog, dataset_named, oci_log_named
 from ardoq_sync.data_flows.observed import (
     DEFAULT_WINDOW_HOURS,
     HOURS_OF_A_DAY,
@@ -604,6 +607,9 @@ def parse_aws_regions(raw: Optional[str], key: str) -> Tuple[str, ...]:
 
 MAX_CONNECTION_WORKSPACES = 5
 MAX_FLOW_LOG_GROUPS = 10
+# The most flow logs of Google Cloud, and of Oracle Cloud, that are read.
+MAX_NAMED_LOGS = 10
+_Log = TypeVar("_Log")
 # A log group's name as CloudWatch Logs allows it, after the region it is in.
 FLOW_LOG_GROUP = re.compile(r"(?:([a-z]{2}(?:-[a-z]+)+-[0-9]):)?([.\-_/#A-Za-z0-9]{1,512})")
 
@@ -643,6 +649,31 @@ def parse_flow_log_groups(raw: Optional[str], key: str) -> Tuple[FlowLogGroup, .
             )
         groups.append(FlowLogGroup(named.group(1) or "", named.group(2)))
     return tuple(groups)
+
+
+def _named_logs(
+    raw: Optional[str], key: str, most: int, form: str, named: Callable[[str], Optional[_Log]]
+) -> Tuple[_Log, ...]:
+    """The logs ``raw`` lists, each read by ``named``: distinct, in the order given."""
+    parts = list(dict.fromkeys(p.strip() for p in (raw or "").split(",") if p.strip()))
+    if len(parts) > most:
+        raise ConfigurationError(f"{key} holds at most {most} names.")
+    logs = [log for part in parts if (log := named(part)) is not None]
+    if len(logs) < len(parts):
+        raise ConfigurationError(f"{key} must be a comma-separated list, each as {form}.")
+    return tuple(logs)
+
+
+def parse_gcp_flow_logs(raw: Optional[str], key: str) -> Tuple[Dataset, ...]:
+    """The BigQuery datasets Google Cloud connections are read from, each linked
+    to a log bucket that holds VPC Flow Logs."""
+    return _named_logs(raw, key, MAX_NAMED_LOGS, "project.dataset", dataset_named)
+
+
+def parse_oci_flow_logs(raw: Optional[str], key: str) -> Tuple[OciLog, ...]:
+    """The logs Oracle Cloud connections are read from."""
+    form = "compartment/log group/log with an OCID for each"
+    return _named_logs(raw, key, MAX_NAMED_LOGS, form, oci_log_named)
 
 
 def parse_window_hours(raw: Optional[str], key: str) -> int:

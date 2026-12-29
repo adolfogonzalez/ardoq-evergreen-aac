@@ -1,4 +1,4 @@
-"""The AI products of the three clouds, by the resource type each connector writes
+"""The AI products of the four clouds, by the resource type each connector writes
 (ADR 0030).
 
 The technology product classifier consults this table before its own, so an AI
@@ -60,6 +60,24 @@ AI_PRODUCTS: Mapping[Tuple[str, str], AiProduct] = {
     ),
     ("GCP", "aiplatform.googleapis.com/reasoningengine"): _product(
         "product-gcp-vertex-ai-reasoning-engine", "Vertex AI Reasoning Engine"
+    ),
+    # The type names OCI Resource Search lists. A Generative AI model is one the
+    # tenancy made: Oracle's own are not resources of a tenancy.
+    ("OCI", "genaiagent"): _product("product-oci-generative-ai-agent", "OCI Generative AI Agent"),
+    ("OCI", "genaiagentknowledgebase"): _product(
+        "product-oci-generative-ai-knowledge-base", "OCI Generative AI Knowledge Base", _DATA
+    ),
+    ("OCI", "generativeaiendpoint"): _product(
+        "product-oci-generative-ai-endpoint", "OCI Generative AI Endpoint"
+    ),
+    ("OCI", "generativeaimodel"): _product(
+        "product-oci-generative-ai-model", "OCI Generative AI Model", _COMPONENT
+    ),
+    ("OCI", "datasciencemodeldeployment"): _product(
+        "product-oci-data-science-model-deployment", "OCI Data Science Model Deployment"
+    ),
+    ("OCI", "datasciencemodel"): _product(
+        "product-oci-data-science-model", "OCI Data Science Model", _COMPONENT
     ),
 }
 

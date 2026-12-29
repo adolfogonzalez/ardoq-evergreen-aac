@@ -73,7 +73,7 @@ from ardoq_sync.connectors import openshift_cluster_manager as cluster_manager
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.connectors.kubernetes_clusters import SETTING, Cluster, parse_clusters
-from ardoq_sync.connectors.kubernetes_nodes import cluster_fields
+from ardoq_sync.connectors.kubernetes_nodes import cloud_instance, cluster_fields
 from ardoq_sync.csdm import ACTIVE, STOPPED, UNKNOWN
 from ardoq_sync.default_registries import ACTIVE_STATE
 from ardoq_sync.engine_settings import EngineSettings
@@ -175,6 +175,8 @@ _VERSION_MARKS: Tuple[Tuple[str, str], ...] = (
 # Those that report a plain version label every node they manage.
 _NODE_LABEL_MARKS: Tuple[Tuple[str, str], ...] = (
     ("kubernetes.azure.com/cluster", "AKS"),
+    # As read live; the fault domain is what the documentation names.
+    ("oci.oraclecloud.com/node.info.managed", "OKE"),
     ("oci.oraclecloud.com/fault-domain", "OKE"),
 )
 REGION_LABEL = "topology.kubernetes.io/region"
@@ -250,9 +252,12 @@ def cluster_facts(version: Mapping[str, Any], nodes: Sequence[Mapping[str, Any]]
     providers: set[str] = set()
     regions: set[str] = set()
     for node in nodes:
-        match = _PROVIDER.match(_text(_object(node, "spec").get("providerID")))
-        if match:
-            providers.add(match.group(1))
+        provider_id = _text(_object(node, "spec").get("providerID"))
+        match = _PROVIDER.match(provider_id)
+        # Oracle Cloud writes the instance's own ID, with no scheme before it.
+        named = match.group(1) if match else next(iter(cloud_instance(provider_id) or ()), "")
+        if named:
+            providers.add(named)
         region = _text_map(_object(node, "metadata").get("labels")).get(REGION_LABEL, "")
         if region:
             regions.add(region)

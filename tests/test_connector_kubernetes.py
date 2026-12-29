@@ -548,12 +548,15 @@ class TestClusterFacts(unittest.TestCase):
     def test_a_version_or_a_node_label_marks_the_distribution(self) -> None:
         aks = {"metadata": {"labels": {"kubernetes.azure.com/cluster": "MC_rg_shop_eastus"}}}
         oke = {"metadata": {"labels": {"oci.oraclecloud.com/fault-domain": "FAULT-DOMAIN-1"}}}
+        # The one label of Oracle's a live node carried.
+        live = {"metadata": {"labels": {"oci.oraclecloud.com/node.info.managed": "true"}}}
         plain = {"metadata": {"labels": {"kubernetes.io/os": "linux"}}}
         cases: Tuple[Tuple[str, List[Dict[str, Any]], str], ...] = (
             ("v1.33.2", [plain], "Kubernetes"),
             ("v1.33.2", [], "Kubernetes"),
             ("v1.33.2", [plain, aks], "AKS"),
             ("v1.33.2", [oke], "OKE"),
+            ("v1.37.1", [live], "OKE"),
             ("v1.33.1-eks-1c2a3b4", [plain], "EKS"),
             ("v1.33.1-gke.1584000", [plain], "GKE"),
             ("v1.33.1+k3s1", [plain], "K3s"),

@@ -35,7 +35,9 @@
   "observingSources": [
     {"source": "VMware", "stateField": "vmware_dependency_status"},
     {"source": "AWS", "stateField": "observed_connection_status"},
-    {"source": "Azure", "stateField": "observed_connection_status"}
+    {"source": "Azure", "stateField": "observed_connection_status"},
+    {"source": "GCP", "stateField": "observed_connection_status"},
+    {"source": "OCI", "stateField": "observed_connection_status"}
   ],
   "hostClasses": ["Infrastructure CI"],
   "maxApplicationsPerEnd": 5,

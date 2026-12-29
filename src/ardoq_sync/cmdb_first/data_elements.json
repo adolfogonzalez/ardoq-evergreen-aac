@@ -739,6 +739,7 @@
         "AWS",
         "Azure",
         "GCP",
+        "OCI",
         "ArchitectureAsCode"
       ]
     },

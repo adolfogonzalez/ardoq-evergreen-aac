@@ -411,7 +411,7 @@ A module that takes a list from one of these modules is not in the row.
 
 | Trait | A source has it when | Read by |
 | --- | --- | --- |
-| `cloud` | It is a public cloud: its resources lie in regions, and its inventory holds their network, messaging services and security findings | `src/ardoq_sync/default_registries.py` (resources tagged by depth), `src/ardoq_sync/canonical/site_rotation_views.py` (a state it supplies is of a region), `src/ardoq_sync/architecture/network_exposure_catalogue.py`, `src/ardoq_sync/architecture/cloud_network_catalogue.py`, `src/ardoq_sync/sync/tree_references.py`, `src/ardoq_sync/messaging/model.py`, `src/ardoq_sync/canonical/cloud_network_views.py`, `src/ardoq_sync/canonical/hosting_exposure_sql.py` (what the exposure assessment said of each cloud's resources), `src/ardoq_sync/canonical/messaging_views.py`, `src/ardoq_sync/canonical/security_findings_views.py`, `src/ardoq_sync/security_findings/catalog.py`, `src/ardoq_sync/canonical/relationships.py` (the typed flows its records state, what a messaging channel delivers to among them, are read as relationships) |
+| `cloud` | It is a public cloud: its resources lie in regions, and its inventory holds their network, messaging services and security findings | `src/ardoq_sync/default_registries.py` (resources tagged by depth), `src/ardoq_sync/canonical/site_rotation_views.py` (a state it supplies is of a region), `src/ardoq_sync/architecture/network_exposure_catalogue.py`, `src/ardoq_sync/architecture/cloud_network_catalogue.py`, `src/ardoq_sync/sync/tree_references.py`, `src/ardoq_sync/messaging/model.py`, `src/ardoq_sync/canonical/ai_governance.py` (whose AI resources are governed), `src/ardoq_sync/canonical/cloud_network_views.py`, `src/ardoq_sync/canonical/hosting_exposure_sql.py` (what the exposure assessment said of each cloud's resources), `src/ardoq_sync/canonical/messaging_views.py`, `src/ardoq_sync/canonical/security_findings_views.py`, `src/ardoq_sync/security_findings/catalog.py`, `src/ardoq_sync/canonical/relationships.py` (the typed flows its records state, what a messaging channel delivers to among them, are read as relationships) |
 | `runtime` | It discovers running resources, and a manifest binds a container to one by the source's provider | `src/ardoq_sync/sync/runtime_resources.py`, `src/ardoq_sync/architecture/c4.py`, `src/ardoq_sync/sync/threat_engine.py` |
 | `cmdb_named` | A configuration item of the CMDB names one of its resources, so what it reads enriches the CMDB's record | `src/ardoq_sync/sync/cmdb_first.py`, `src/ardoq_sync/sync/merged_records.py` (its record of a thing and the CMDB's may share one component, whose place is the first of these sources that holds it) |
 | `machine_discovery` | It discovers a running machine or manages one's configuration, so a hardware asset in use should be seen by it | `src/ardoq_sync/canonical/exposure_and_assets.py` |
@@ -453,23 +453,23 @@ runs without the package.
 | The file its tree is kept in | `PROVIDER_INVENTORY_FILES` in `src/ardoq_sync/architecture/drift.py` |
 | How a Kubernetes node names one of its instances | `_INSTANCES` in `src/ardoq_sync/connectors/kubernetes_nodes.py` |
 | The resource type of an instance a node runs on | `INSTANCE_TYPES` in `src/ardoq_sync/sync/kubernetes_links.py` |
-| How an instance names its managed cluster | `MANAGED_SERVICES` in `src/ardoq_sync/sync/kubernetes_links.py`; OCI is absent, with the reason in the test |
+| How an instance names its managed cluster | `MANAGED_SERVICES` in `src/ardoq_sync/sync/kubernetes_links.py` |
 | The source a cluster's provider is read from, for the hosting views | `PROVIDER_SOURCES` in `src/ardoq_sync/canonical/hosting_exposure_sql.py` |
-| The type its inventory lists a managed cluster under | `MANAGED_CLUSTER_TYPES` in `src/ardoq_sync/canonical/hosting_exposure_sql.py`; OCI is absent, with the reason in the test |
+| The type its inventory lists a managed cluster under | `MANAGED_CLUSTER_TYPES` in `src/ardoq_sync/canonical/hosting_exposure_sql.py` |
 | How the account of one of its resources is read from the resource's ID | `_SCOPE_SQL` in `src/ardoq_sync/canonical/hosting_exposure_sql.py` |
 | Whether its records are running resources an application is hosted on | `runningSources` in `src/ardoq_sync/hosting_exposure/rules.json`, with what its account is called under `accountScopes` |
 | Whether the hosting use case reads its workspace | The workspaces of UC-06 in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
-| Whether the AI governance use case reads its workspace | The workspaces of UC-13 in `src/ardoq_sync/architecture/ardoq_use_cases.py`; OCI is absent, with the reason in the test |
-| Whether a shadow AI candidate in it is broadcast | The shadow AI broadcasts in `src/ardoq_sync/architecture/ardoq_use_cases.py`; OCI is absent, with the reason in the test |
+| Whether the AI governance use case reads its workspace | The workspaces of UC-13 in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
+| Whether a shadow AI candidate in it is broadcast | The shadow AI broadcasts in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
 | Whether the dashboard charts what code manages in it | The managed-by-code charts in `src/ardoq_sync/architecture/ardoq_use_cases.py` |
 | Whether a rule of the scorecard applies to it by name | Each rule with `appliesTo.sources` in `src/ardoq_sync/architecture/scorecard_rules.json` |
-| Whether resiliency evidence is read from it | `_RESILIENCY_PROVIDERS` in `src/ardoq_sync/architecture/product_diagrams.py`; OCI is absent, with the reason in the test |
-| Whether its discovered resources may be AI ones | `AI_CLOUD_TOKENS` in `src/ardoq_sync/canonical/ai_governance.py`; OCI is absent, with the reason in the test |
+| Whether resiliency evidence is read from it | `_RESILIENCY_PROVIDERS` in `src/ardoq_sync/architecture/product_diagrams.py` |
 | The references of the network model the bootstrap asks its workspace for | `_NETWORK_ROLES` in `scripts/_bootstrap_artefacts.py` |
 | Whether a deployment may rank it in an order of trust | `SURVIVORSHIP_SOURCES` in `scripts/_bootstrap_validators.py` |
 | The section of the parameter file that configures it | `SECTIONS` in `scripts/_bootstrap_fields.py`; Azure is absent, with the reason in the test |
 | What its connector needs beside its workspace | `CLOUD_FIELDS` in `scripts/_bootstrap_servicenow_fields.py`; Azure is absent, with the reason in the test |
 | Its workspace in the example parameter file | `ardoq.workspaces` in `scripts/platform_parameters.example.json` |
+| Where the bootstrap asks which of its logs show connections | `CONNECTION_FIELDS` in `scripts/_bootstrap_servicenow_fields.py` |
 | Its section in the example parameter file | the `sources` of `scripts/platform_parameters.example.json`; Azure is absent, with the reason in the test |
 
 `tests/test_source_descriptors.py` holds this table in two ways. It fails,
@@ -491,24 +491,25 @@ The literals passed by are not lists a new cloud belongs in:
 | --- | --- |
 | `SOURCES` and `WORKSPACES` in `src/ardoq_sync/source_descriptors.py`, and `WORKSPACES` in `scripts/_bootstrap_fields.py` | The description itself, and the bootstrap's copy of its workspaces, which the test holds equal to it |
 | `_LABELS` in `src/ardoq_sync/architecture/cloud_network_catalogue.py` and `src/ardoq_sync/architecture/network_exposure_catalogue.py` | The name a report says each cloud by, paired strictly with the roles built from the trait: the module refuses to load with one too few |
-| The other rows of `_ATTRIBUTE_SOURCES` in `src/ardoq_sync/architecture/ardoq_blueprint.py` | Which sources write one field is said field by field |
+| The other rows of `_ATTRIBUTE_SOURCES` in `src/ardoq_sync/architecture/ardoq_blueprint.py` | Which sources write one field is said field by field; a field, a data element or a review area of two clouds names every cloud, or the test holds the reason |
 | `enrichedBy` in `src/ardoq_sync/cmdb_first/data_elements.json` | Which sources also read one data element is said element by element; the loader refuses a source that is not described |
 | `sources` of each of `reviewAreas` in `src/ardoq_sync/impact_coverage/rules.json` | Which sources can answer one area of a review is said area by area; the views refuse a source the tables do not know (ADR 0077) |
 | `taggedSources` in `src/ardoq_sync/impact_coverage/rules.json` | Whose records are things that run and can carry an application key, VMware and Kubernetes among them, is a judgement of the rules; the views refuse a name the tables do not know (ADR 0077) |
-| `sources` in `src/ardoq_sync/data_flows/stated_hosts.json` | The properties in which a cloud states the host name of a resource are said cloud by cloud. The search the OCI source asks answers none, so OCI is absent (ADR 0083) |
+| `sources` in `src/ardoq_sync/data_flows/stated_hosts.json` | The properties in which a cloud states the host name of a resource are said cloud by cloud (ADR 0083, ADR 0087) |
 | `SOURCE_EVIDENCE` in `src/ardoq_sync/evidence_records.py` | One row for every source, and a test holds it equal to the description (ADR 0081) |
+| `FEATURES` in `src/ardoq_sync/feature_manifest.py` | The clouds whose resources state a region and no location; `tests/test_feature_manifest.py` holds them to what their connectors read |
 | `AI_PRODUCTS` in `src/ardoq_sync/architecture/ai_products.py` | One row for each resource type that is an AI product |
 | `_DEAD_LETTER_ROLES` in `src/ardoq_sync/messaging/model.py` | The clouds with a kind that can lack a dead-letter target; `tests/test_messaging.py` holds them to the rules file |
-| `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields two connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |
+| `RESILIENCY_SOURCE_FIELDS` and `observe` in `src/ardoq_sync/architecture/resiliency_evidence.py` | The fields three connectors copy and the reader behind `_RESILIENCY_PROVIDERS`, which is held above |
 | `_alias_keys` in `src/ardoq_sync/architecture/drift.py` and `resource_keys` in the same module | Branches for what one provider writes differently |
 | The `sources` of `component_names` in `src/ardoq_sync/masking/classification.json` | How each source's names are masked. An absent source takes the default, which masks, but `tests/test_masking_classification.py` fails for a source of the type registry that is not listed, so that the default is a decision (step 5) |
 | `PUBLIC_WORDS` in `src/ardoq_sync/masking/names.py` | Words any text may hold, not sources |
 | `WORKSPACE_CLOUDS` in `src/ardoq_sync/utils/databricks_auth.py` | The clouds a Databricks workspace runs on, by its host name |
 | `SEEDED_SOURCE_IDS` in `src/ardoq_sync/api/service/data.py` | The sample sources the API serves without a warehouse |
 
-Reading the connections a cloud's own logs show is optional and is in neither
-table, because only Azure and AWS have a reader (ADR 0080). Another cloud needs
-a reader that fills an `ObservedReading`
+Reading the connections a cloud's own logs show is optional, though the
+bootstrap's list above has a row for each cloud. Azure, AWS, Google Cloud and OCI have a reader (ADR 0080, ADR 0087), and
+another cloud needs one that fills an `ObservedReading`
 (`src/ardoq_sync/data_flows/observed.py`) and writes its fields on the records
 it could show, and its name under `observingSources` in
 `src/ardoq_sync/data_flows/rules.json` with the `stateField`
@@ -538,7 +539,6 @@ that apply to it:
 | Whether resiliency evidence is read from it | `src/ardoq_sync/architecture/product_diagrams.py` |
 | Whether Terraform's state names its resources, and each other field Ardoq shows for it | `src/ardoq_sync/architecture/ardoq_blueprint.py` |
 | Whether the dashboard charts its share of the CMDB's status | `src/ardoq_sync/cmdb_first/attributes.py` |
-| Whether its discovered resources may be AI ones | `src/ardoq_sync/canonical/ai_governance.py` |
 | Whether a rule of the scorecard applies to it by name | `src/ardoq_sync/architecture/scorecard_rules.json` |
 
 A feature behind a flag that gives nodes new fields names them in its row of

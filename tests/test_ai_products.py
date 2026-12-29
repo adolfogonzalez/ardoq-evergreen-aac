@@ -1,4 +1,4 @@
-"""The named AI products of AWS, Azure and GCP (ADR 0030)."""
+"""The named AI products of AWS, Azure, GCP and OCI (ADR 0030)."""
 
 import unittest
 from typing import Any, Dict, Optional
@@ -43,6 +43,12 @@ class TestAiProducts(unittest.TestCase):
                 None,
                 "Vertex AI Reasoning Engine",
             ),
+            ("OCI", "GenAiAgent", None, "OCI Generative AI Agent"),
+            ("OCI", "GenAiAgentKnowledgeBase", None, "OCI Generative AI Knowledge Base"),
+            ("OCI", "GenerativeAiEndpoint", None, "OCI Generative AI Endpoint"),
+            ("OCI", "GenerativeAiModel", None, "OCI Generative AI Model"),
+            ("OCI", "DataScienceModelDeployment", None, "OCI Data Science Model Deployment"),
+            ("OCI", "DataScienceModel", None, "OCI Data Science Model"),
         ):
             with self.subTest(resource_type=resource_type, kind=kind):
                 extra: Dict[str, Any] = {"kind": kind} if kind else {}
@@ -78,7 +84,7 @@ class TestAiProducts(unittest.TestCase):
         keys = ai_products.AI_RESOURCE_TYPE_KEYS
         self.assertEqual(list(keys), sorted({key.lower() for key in keys}))
         self.assertIn(ai_products.AZURE_COGNITIVE_ACCOUNT, keys)
-        self.assertEqual(len(keys), 10)
+        self.assertEqual(len(keys), 16)
 
 
 if __name__ == "__main__":

@@ -322,3 +322,9 @@ canonical job as shipped. Over the 7,818 entities that made, a review pack took
 12.5 seconds, then 6.5 and 7.0, on a 2X-Small warehouse: as long as over the
 estate it was made from. The Gold task, which writes the stored rows, took 462
 seconds. The estate is test data. One in use has another shape, and none was read.
+
+## Note, 2026-12-28: a host name of Oracle Cloud
+
+The search of all resources still answers none. An Autonomous Database states
+its own through the Database interface, which the source now asks (ADR 0087), and
+Google Cloud and Oracle Cloud observe connections, so a called name can lead there.

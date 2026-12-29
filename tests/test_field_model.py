@@ -245,8 +245,8 @@ class DefaultOwnershipTest(MapperFieldsCase):
         self.assertNotIn("Vendor", azure)
 
     def test_a_source_no_row_names_for_a_field_leaves_it_alone(self) -> None:
-        self.assertNotIn("Location", ArdoqModelMapper.default_owned_fields("OCI"))
-        self.assertNotIn("Location", self.data(make_node(source="OCI"))["customFields"])
+        self.assertNotIn("Location", ArdoqModelMapper.default_owned_fields("GitHub"))
+        self.assertNotIn("Location", self.data(make_node(source="GitHub"))["customFields"])
 
     def test_a_tag_that_is_removed_empties_its_field(self) -> None:
         Config.ATTRIBUTE_REGISTRY = {"cost_center": "Cost_Center", "vendor": "Vendor"}
@@ -264,6 +264,10 @@ class DefaultOwnershipTest(MapperFieldsCase):
 
 
 ABSENT = "no key"
+
+
+# The clouds that state a location only where the placement is read.
+WITHHELD = {("AWS", "location"), ("OCI", "location")}
 
 
 class LocationOnAwsFollowsTheFlagTest(ConfigSandbox):
@@ -311,8 +315,9 @@ class LocationOnAwsFollowsTheFlagTest(ConfigSandbox):
             (True, "eu-west-1", False): "eu-west-1",
         }
         for (placement, location, clear), expected in table.items():
-            with self.subTest(placement=placement, location=location, clear=clear):
-                self.assertEqual(self.sent(placement, "AWS", location, clear), expected)
+            for source in ("AWS", "OCI"):
+                with self.subTest(source, placement=placement, location=location, clear=clear):
+                    self.assertEqual(self.sent(placement, source, location, clear), expected)
 
     def test_the_sources_that_always_state_a_location_own_it_either_way(self) -> None:
         for source in ("Azure", "GCP", "ServiceNow"):
@@ -326,11 +331,13 @@ class LocationOnAwsFollowsTheFlagTest(ConfigSandbox):
                         ArdoqModelMapper.default_owned_fields(source, self.settings(placement)),
                     )
 
-    def test_ownership_follows_the_flag_for_aws_alone(self) -> None:
+    def test_ownership_follows_the_flag_for_aws_and_oracle_cloud_alone(self) -> None:
         owned = ArdoqModelMapper.default_owned_fields
-        self.assertNotIn("Location", owned("AWS", self.settings(False)))
-        self.assertIn("Location", owned("AWS", self.settings(True)))
-        self.assertEqual(self.settings(False).attribute_carriers_withheld, {("AWS", "location")})
+        for source in ("AWS", "OCI"):
+            with self.subTest(source):
+                self.assertNotIn("Location", owned(source, self.settings(False)))
+                self.assertIn("Location", owned(source, self.settings(True)))
+        self.assertEqual(self.settings(False).attribute_carriers_withheld, WITHHELD)
         self.assertEqual(self.settings(True).attribute_carriers_withheld, frozenset())
         # The registry itself is as it was: the attribute is still a default.
         for placement in (False, True):
@@ -342,16 +349,16 @@ class LocationOnAwsFollowsTheFlagTest(ConfigSandbox):
         self.assertEqual(withheld_carriers(off, {flag: True}), frozenset())
         self.assertNotIn(flag, off.calls)
         on = FakeFlags(**{flag: True})
-        self.assertEqual(withheld_carriers(on, {flag: False}), {("AWS", "location")})
+        self.assertEqual(withheld_carriers(on, {flag: False}), WITHHELD)
         self.assertEqual(withheld_carriers(on), frozenset())
-        self.assertEqual(withheld_carriers(off), {("AWS", "location")})
+        self.assertEqual(withheld_carriers(off), WITHHELD)
 
     def test_the_clients_settings_follow_the_run_s_decision_too(self) -> None:
         flag = FF_FEATURE_SITE_ROTATION_ATTESTATION
         decided = ardoq_settings(FakeFlags(), Config.current(), {flag: True})
         self.assertEqual(decided.attribute_carriers_withheld, frozenset())
         undecided = ardoq_settings(FakeFlags(**{flag: True}), Config.current(), {flag: False})
-        self.assertEqual(undecided.attribute_carriers_withheld, {("AWS", "location")})
+        self.assertEqual(undecided.attribute_carriers_withheld, WITHHELD)
 
     def test_a_location_an_operator_published_is_theirs_on_every_source(self) -> None:
         # The entry is in the registry and is no default: nothing is withheld,

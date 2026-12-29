@@ -938,6 +938,10 @@ def found(
     )
 
 
+# What a bucket states of its resilience is read with any flag off (ADR 0087).
+BUCKET_DETAILS = "query bucket resources return allAdditionalFields"
+
+
 class OciTest(FlagOffAndOn):
     """Two VCNs joined by local peering gateways, one attached to a DRG: the
     search of all resources returns no additional field, and a search of one
@@ -1007,7 +1011,7 @@ class OciTest(FlagOffAndOn):
     def test_off_one_search_and_no_node_is_stamped(self) -> None:
         queries, data, off = self.fetch(False)
         _, _, on = self.fetch(True)
-        self.assertEqual(queries, [RESOURCE_SEARCH_QUERY])
+        self.assertEqual(queries, [RESOURCE_SEARCH_QUERY, BUCKET_DETAILS])
         self.assertTrue(all(cloud_network.LEAVES not in record for record in data))
         self.assert_off_is_untouched(off, on)
         self.assertEqual(len(on), len(off))
@@ -1083,6 +1087,7 @@ class OciTest(FlagOffAndOn):
             queries,
             [
                 RESOURCE_SEARCH_QUERY,
+                BUCKET_DETAILS,
                 *(f"query {kind} resources return allAdditionalFields" for kind in OCI_HELD),
             ],
         )

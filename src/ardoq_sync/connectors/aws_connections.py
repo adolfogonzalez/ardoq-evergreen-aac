@@ -10,33 +10,24 @@ flow neither who opened it nor which resource stands behind an address. What
 cannot be decided is counted by interface, with no address, and the state of
 the interface's instance says so:
 
-- a flow from a port of ``FIRST_CLIENT_PORT`` or above to one below it is a
-  call, and so is one from any caller's port to one below ``FIRST_OLD_CLIENT_PORT``.
-  The flow the other way is its reply. Everything else is undecided, and so is
-  a call that ``_fixed`` or ``_crowded`` shows to be the answers of a service;
+- ``data_flows.port_rule`` says which flows are calls, here in the query where
+  one flow can say it;
 - a public address is kept only where it was called on a port no caller uses:
   it may be a person's otherwise;
-- a call is taken from the interface of the instance that made it. The same
-  call seen on the interface of a gateway, or at the other end, is none again;
-- an address is an instance's only where the interface holds it for good and
-  was attached before the window began, in the same VPC. Any other address an
-  interface of the region holds is kept as one that ties to nothing.
+- ``data_flows.interface_logs`` ties the interfaces and their addresses to the
+  instances.
 
-An instance is shown by the accepted traffic of its own interfaces alone: one
-that was only called has no logged traffic of its own, and a log may hold
-refused traffic and nothing else. Nothing here turns a log on.
+A log may hold refused traffic and nothing else, which shows no instance.
+Nothing here turns a log on.
 """
 
 import logging
 import time
-from dataclasses import dataclass
 from datetime import datetime
 from typing import (
     Any,
     Callable,
     Dict,
-    FrozenSet,
-    Iterable,
     List,
     Mapping,
     Optional,
@@ -45,16 +36,31 @@ from typing import (
     Tuple,
 )
 
+from ardoq_sync.data_flows.interface_logs import (
+    ASIDE,
+    IDLE,
+    IPV6,
+    OUTSIDE,
+    SKIPPED,
+    Interface,
+    Interfaces,
+    Row,
+    note,
+)
 from ardoq_sync.data_flows.observed import (
     MAX_PAIRS,
     REASON_NO_TIME,
     REASON_PAIRS_CUT,
-    Destination,
     ObservedReading,
     ReadingTime,
-    count_of,
-    hours_of,
-    port_of,
+)
+from ardoq_sync.data_flows.port_rule import (
+    CALL,
+    FIRST_CLIENT_PORT,
+    FIRST_OLD_CLIENT_PORT,
+    FIRST_PORT_OF_ANY_CALLER,
+    REPLY,
+    UNDECIDED,
 )
 from ardoq_sync.utils.ip_addresses import canonical_ip
 from ardoq_sync.utils.json_types import is_json_array, is_json_object
@@ -84,24 +90,6 @@ CLIENT_SETTINGS: Mapping[str, Any] = {
 }
 CALL_SECONDS = 50
 
-# Linux opens a connection from 32768 on and Windows from 49152 on. A load
-# balancer, a NAT gateway and a function open one from 1024 on.
-FIRST_CLIENT_PORT = 32768
-# No caller opens a connection from a port below this one but a few old
-# services, which call one another.
-FIRST_PORT_OF_ANY_CALLER = 1024
-# Those few open one from this port on: the clients of NFS and of rsh.
-FIRST_OLD_CLIENT_PORT = 512
-# More ports of one address called from another are the ports its callers use:
-# no application has so many services at one address.
-MAX_PORTS_OF_A_PAIR = 20
-
-# What a total is of.
-CALL, REPLY, UNDECIDED = "call", "reply", "undecided"
-SKIPPED, IDLE, ASIDE = "skipped", "idle", "aside"
-_ACCEPTED = frozenset({CALL, REPLY, UNDECIDED})
-# In place of the address of a caller no private range holds.
-OUTSIDE, IPV6 = "outside", "ipv6"
 FLOWS_QUERY = f"""filter ispresent(interfaceId) and ispresent(logStatus)
 | fields case(
     logStatus = "SKIPDATA", "{SKIPPED}",
@@ -129,7 +117,6 @@ FLOWS_QUERY = f"""filter ispresent(interfaceId) and ispresent(logStatus)
 | sort observations desc
 | limit {MAX_PAIRS + 1}"""
 
-_TRANSPORTS = {"6": "TCP", "17": "UDP"}
 _WAITING = frozenset({"Scheduled", "Running"})
 _COMPLETE = "Complete"
 _NUMBERS = frozenset({"observations", "lowest", "highest", "hours", "servicePort", "transport"})
@@ -137,14 +124,6 @@ _NUMBERS = frozenset({"observations", "lowest", "highest", "hours", "servicePort
 REASON_INTERFACES = "the network interfaces could not be listed"
 REASON_INTERFACES_CUT = "the region holds more network interfaces than are read"
 REASON_NOTHING = "a log group holds no flow log record of the default format for the window"
-REASON_NO_ACCEPTED = "the log holds no accepted traffic of it"
-REASON_UNDECIDED = "some of its traffic does not say which end called"
-REASON_SKIPPED = "the flow log skipped some of its records"
-REASON_IPV6 = "its calls over IPv6 are not read"
-REASON_PUBLIC_RANGE = "its calls from an address outside the private ranges are not read"
-REASON_OTHER_ADDRESS = "some of its traffic is of addresses it does not hold now"
-REASON_ATTACHED = "a network interface was attached to it within the window"
-REASON_NOT_LOGGED = "one of its network interfaces has no record in the logs"
 REASON_TOO_LONG = "no answer came for a log group in the time a query has"
 REASON_FAILED = "the query of a log group did not finish"
 _REASONS: Mapping[str, str] = {
@@ -156,51 +135,6 @@ _REASONS: Mapping[str, str] = {
     "ThrottlingException": "CloudWatch Logs allows no more queries now",
 }
 REASON_NO_ANSWER = "CloudWatch Logs gave no answer for a log group"
-
-
-Row = Mapping[str, str]
-
-
-@dataclass(frozen=True)
-class Interface:
-    """A network interface as EC2 lists it now: its VPC, its addresses and the
-    instance it is attached to, if it is one's. ``own`` says that it was that
-    instance's through the whole window, and ``fixed`` which of its addresses
-    were: a secondary address can be moved to another interface at any time."""
-
-    vpc: str
-    addresses: FrozenSet[str]
-    fixed: FrozenSet[str]
-    instance: str
-    own: bool
-
-
-class Interfaces:
-    """The interfaces of a region, by ID and by the addresses they hold."""
-
-    def __init__(self, held: Mapping[str, Interface]) -> None:
-        self._held = dict(held)
-        self._addresses = {a for interface in self._held.values() for a in interface.addresses}
-        self._fixed = {
-            (interface.vpc, address): interface.instance
-            for interface in self._held.values()
-            for address in interface.fixed
-        }
-
-    def get(self, interface_id: str) -> Optional[Interface]:
-        return self._held.get(interface_id)
-
-    def instance_at(self, vpc: str, address: str) -> str:
-        """The instance that held ``address`` in ``vpc`` through the window."""
-        return self._fixed.get((vpc, address), "")
-
-    def hold(self, address: str) -> bool:
-        """Whether an interface of the region, in any VPC, holds ``address``."""
-        return address in self._addresses
-
-    def of_instances(self) -> Iterable[Tuple[str, str]]:
-        """Each interface of an instance, with the instance."""
-        return ((name, held.instance) for name, held in self._held.items() if held.instance)
 
 
 def _addresses(raw: Mapping[str, object], key: str, name: str, primary: bool = False) -> Set[str]:
@@ -286,7 +220,7 @@ class FlowLogReader:
             rows: List[Row] = []
             for group in self._groups:
                 rows.extend(self._read_group(group, (start, end), reading, budget))
-            _note(rows, interfaces, instances, reading)
+            note(rows, interfaces, instances, reading)
         self._log.info(
             "Read the observed connections of %d EC2 instances; %d part(s) of the logs not read.",
             len(instances),
@@ -418,145 +352,3 @@ def _rows(results: object) -> List[Dict[str, str]]:
                 row[name] = _whole(value) if name in _NUMBERS else value.strip()
         rows.append(row)
     return rows
-
-
-def _note(
-    rows: Sequence[Row],
-    interfaces: Interfaces,
-    instances: Mapping[str, str],
-    reading: ObservedReading,
-) -> None:
-    """Tells ``reading`` the totals of all the log groups, an interface at a
-    time. One the region does not list is another account's, or gone since, and
-    says nothing here."""
-    held: Dict[str, List[Row]] = {}
-    for row in rows:
-        held.setdefault(row.get("interfaceId", ""), []).append(row)
-    for name, totals in held.items():
-        interface = interfaces.get(name)
-        if interface is not None:
-            _note_interface(totals, interface, interfaces, instances, reading)
-    # A log that was not read, or not whole, may hold the others.
-    if not reading.gaps:
-        _note_unlogged(set(held), interfaces, instances, reading)
-
-
-def _note_unlogged(
-    logged: Set[str],
-    interfaces: Interfaces,
-    instances: Mapping[str, str],
-    reading: ObservedReading,
-) -> None:
-    """An instance with a logged interface and another without any record, not
-    even one of no traffic, is shown in part."""
-    partly = {instance for name, instance in interfaces.of_instances() if name in logged}
-    for name, instance in interfaces.of_instances():
-        if instance in partly and name not in logged:
-            reading.limited(instances.get(instance, ""), REASON_NOT_LOGGED)
-
-
-def _note_interface(
-    rows: Sequence[Row],
-    interface: Interface,
-    interfaces: Interfaces,
-    instances: Mapping[str, str],
-    reading: ObservedReading,
-) -> None:
-    """Tells ``reading`` what one interface logged."""
-    record = instances.get(interface.instance, "")
-    if not interface.own:
-        # What it logged may be of the instance that had it before.
-        reading.limited(record, REASON_ATTACHED)
-        return
-    accepted = [hours_of(row.get("hours")) for row in rows if row.get("kind") in _ACCEPTED]
-    if accepted or REASON_PAIRS_CUT in reading.gaps:
-        # Refused traffic, or none, does not say how long the accepted is logged.
-        reading.shown(record, max(accepted, default=0))
-    else:
-        reading.limited(record, REASON_NO_ACCEPTED)
-    calls = [row for row in rows if row.get("kind") == CALL]
-    fixed, crowded = _fixed(calls), _crowded(calls)
-    answered: Set[Tuple[str, str]] = set()
-    for row in calls:
-        if _callers(row) <= fixed or _pair(row) in crowded:
-            reading.limited(record, REASON_UNDECIDED)
-            continue
-        answered.add(_service(row))
-        _note_call(row, record, interface, interfaces, instances, reading)
-    for row in rows:
-        kind = row.get("kind")
-        if kind == SKIPPED:
-            reading.limited(record, REASON_SKIPPED)
-        elif kind == UNDECIDED or (kind == REPLY and _service(row) not in answered):
-            reading.limited(record, REASON_UNDECIDED)
-
-
-def _service(row: Row) -> Tuple[str, str]:
-    return row.get("servicePort", ""), row.get("transport", "")
-
-
-def _callers(row: Row) -> Set[Tuple[str, str, str]]:
-    """The lowest and the highest port a call was made from, each with who made
-    it and the transport."""
-    who, transport = row.get("caller", ""), row.get("transport", "")
-    return {(who, transport, row.get(end, "")) for end in ("lowest", "highest")}
-
-
-def _fixed(calls: Sequence[Row]) -> Set[Tuple[str, str, str]]:
-    """The ports that are a service's and no caller's: one address used the port,
-    and no other, towards two ports or more. A service above
-    ``FIRST_CLIENT_PORT`` answers callers below it so, a load balancer's many
-    among them, and its answers read as calls."""
-    towards: Dict[Tuple[str, str, str], Set[str]] = {}
-    for row in calls:
-        callers = _callers(row)
-        if len(callers) == 1 and row.get("caller") not in (OUTSIDE, IPV6):
-            towards.setdefault(callers.pop(), set()).add(row.get("servicePort", ""))
-    return {port for port, services in towards.items() if len(services) > 1}
-
-
-def _pair(row: Row) -> Tuple[str, str]:
-    return row.get("caller", ""), row.get("called", "")
-
-
-def _crowded(calls: Sequence[Row]) -> Set[Tuple[str, str]]:
-    """The pairs of addresses with more ports called than services: two services
-    above ``FIRST_CLIENT_PORT`` that answer one address share no port that
-    ``_fixed`` could tell, and answer it on every port it called from. The
-    callers from outside are many and no pair."""
-    towards: Dict[Tuple[str, str], Set[str]] = {}
-    for row in calls:
-        if row.get("caller") not in (OUTSIDE, IPV6):
-            towards.setdefault(_pair(row), set()).add(row.get("servicePort", ""))
-    return {pair for pair, ports in towards.items() if len(ports) > MAX_PORTS_OF_A_PAIR}
-
-
-def _note_call(
-    row: Row,
-    record: str,
-    interface: Interface,
-    interfaces: Interfaces,
-    instances: Mapping[str, str],
-    reading: ObservedReading,
-) -> None:
-    """Tells ``reading`` one call that an interface logged: its instance's own,
-    or one that reached it."""
-    who = row.get("caller", "")
-    caller, called = canonical_ip(who), canonical_ip(row.get("called"))
-    if called in interface.addresses:
-        if caller not in interface.addresses:
-            reading.mentioned(instances.get(interfaces.instance_at(interface.vpc, caller), ""))
-        return
-    if caller not in interface.addresses or not called:
-        reasons = {OUTSIDE: REASON_PUBLIC_RANGE, IPV6: REASON_IPV6}
-        reading.limited(record, reasons.get(who, REASON_OTHER_ADDRESS))
-        return
-    target = instances.get(interfaces.instance_at(interface.vpc, called), "")
-    reading.called(
-        record,
-        Destination(target, called, unsettled=not target and interfaces.hold(called)),
-        port_of(row.get("servicePort")),
-        _TRANSPORTS.get(row.get("transport", ""), ""),
-        count_of(row.get("observations")),
-        hours_of(row.get("hours")),
-    )

@@ -213,6 +213,12 @@ _CLOUDS: Dict[str, str] = {
     "OCI_OCITenancy_0": "Tenancy",
     "OCI_AvailabilityDomain_1": "Availability Domain",
     "OCI_2": INFRASTRUCTURE_CI,
+    "OCI_GenAiAgent_2": "AI Agent",
+    "OCI_GenAiAgentKnowledgeBase_2": "AI Knowledge Base",
+    "OCI_GenerativeAiEndpoint_2": AI_SERVICE,
+    "OCI_GenerativeAiModel_2": AI_SERVICE,
+    "OCI_DataScienceModelDeployment_2": AI_SERVICE,
+    "OCI_DataScienceModel_2": AI_SERVICE,
     # A vSphere inventory nests to no fixed depth, so its types are keyed alone.
     "VMware_VMwareDatacenter": "Datacenter",
     "VMware_VMwareCluster": "Cluster",

@@ -961,14 +961,8 @@ class JudgeWorkspaceTest(unittest.TestCase):
         )
         self.assertEqual(checks["Dependabot_Open_Alerts"].status, STATUS_MISSING)
 
-    def test_an_aws_workspace_is_asked_for_a_location_only_while_placement_is_read(self) -> None:
-        # An AWS resource states a location only with the rotation product on.
-        without = requirement_for("aws")
-        self.assertNotIn("Location", {field.name for field in without.fields})
-        bare = full_context("aws")
-        checks = by_kind(judge_workspace("production", without, bare, {}), KIND_FIELD)
-        self.assertNotIn("Location", checks)
-        self.assertEqual(checks["Dog_Tag_APM"].status, STATUS_PRESENT)
+    def test_aws_and_oci_are_asked_for_a_location_only_while_placement_is_read(self) -> None:
+        self.assertEqual(field_sources()["Location"], ("ServiceNow", "Azure", "GCP", "AWS", "OCI"))
         # The roles whose sources always state one are asked either way.
         for role, source in (("azure", "Azure"), ("gcp", "GCP"), ("servicenow", "ServiceNow")):
             for products in ((), (PRODUCT_ROTATION,)):
@@ -977,13 +971,23 @@ class JudgeWorkspaceTest(unittest.TestCase):
                     self.assertEqual(
                         set(held.component_types), set(source_component_types(source, products))
                     )
-        self.assertEqual(field_sources()["Location"], ("ServiceNow", "Azure", "GCP", "AWS"))
-        requirement = requirement_for("aws", (PRODUCT_ROTATION,))
+        # An AWS or OCI resource states a location only with the rotation product on.
+        for role, source in (("aws", "AWS"), ("oci", "OCI")):
+            with self.subTest(role=role):
+                self.assert_location_follows_placement(role, source)
+
+    def assert_location_follows_placement(self, role: str, source: str) -> None:
+        without = requirement_for(role)
+        self.assertNotIn("Location", {field.name for field in without.fields})
+        checks = by_kind(judge_workspace("production", without, full_context(role), {}), KIND_FIELD)
+        self.assertNotIn("Location", checks)
+        self.assertEqual(checks["Dog_Tag_APM"].status, STATUS_PRESENT)
+        requirement = requirement_for(role, (PRODUCT_ROTATION,))
         asked = {field.name: field for field in requirement.fields}["Location"]
         self.assertEqual(
-            set(asked.component_types), set(source_component_types("AWS", (PRODUCT_ROTATION,)))
+            set(asked.component_types), set(source_component_types(source, (PRODUCT_ROTATION,)))
         )
-        context = full_context("aws", (PRODUCT_ROTATION,))
+        context = full_context(role, (PRODUCT_ROTATION,))
         checks = by_kind(judge_workspace("production", requirement, context, {}), KIND_FIELD)
         self.assertEqual(checks["Location"].status, STATUS_PRESENT)
         for entry in context["componentTypes"]:
@@ -1056,7 +1060,7 @@ class JudgeWorkspaceTest(unittest.TestCase):
         failed = unreachable_workspace("development", requirement, "HTTP 403")
         self.assertEqual((failed.kind, failed.status), (KIND_WORKSPACE, STATUS_UNREACHABLE))
         self.assertIn("HTTP 403", failed.message)
-        self.assertEqual(failed.use_cases, ("UC-06",))
+        self.assertEqual(failed.use_cases, ("UC-06", "UC-13"))
 
     def test_a_check_serialises_with_a_bounded_message(self) -> None:
         check = unreachable_workspace("production", requirement_for("aws"), "x" * 1000)

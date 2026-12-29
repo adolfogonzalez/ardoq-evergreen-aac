@@ -253,3 +253,8 @@ masked rows of the view serve as the summary, and the dataset's ID and name in
 `subject_id` and `subject_name`, which are masked as an ID and a name are. The
 finding, its identifier, which still includes the dataset, and its count are
 as they were.
+
+## Note, 2026-12-28: the AI services of Oracle Cloud
+
+Six resource types of Oracle Cloud are recognised beside those of AWS, Azure and
+GCP, and an undeclared one is a shadow AI candidate as theirs are (ADR 0087).

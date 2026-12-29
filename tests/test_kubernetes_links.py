@@ -44,6 +44,7 @@ from ardoq_sync.connectors.kubernetes_nodes import (
 )
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
+    MAX_ADDRESS,
     address,
     aws_control_plane,
     azure_control_plane,
@@ -109,7 +110,7 @@ WORKSPACES = {
 }
 
 # The shapes below are the ones read live from GKE, EKS and AKS on 2026-12-18,
-# with the names of the test estate replaced. OKE was not read live.
+# with the names of the test estate replaced (OKE: tests/test_oci_details.py).
 GKE_PROVIDER_ID = "gce://pay-project/us-central1-a/gke-pay-default-pool-1a2b"
 GKE_INSTANCE_ID = "projects/pay-project/zones/us-central1-a/instances/gke-pay-default-pool-1a2b"
 GKE_INSTANCE_NAME = "//compute.googleapis.com/" + GKE_INSTANCE_ID
@@ -498,6 +499,18 @@ class TestNodeFacts(unittest.TestCase):
         ):
             self.assertEqual(node_facts([kube_node(None, {label: pool})]), {"node_pools": [pool]})
         self.assertEqual(node_facts([kube_node(None, {"name": "oke-pool"})]), {})
+
+    def test_an_oke_node_names_its_pool_in_an_annotation(self) -> None:
+        # As read live: no label names the pool, and the ID has no scheme.
+        node = kube_node(OKE_INSTANCE_ID, {})
+        node["metadata"]["annotations"] = {
+            "oci.oraclecloud.com/node-pool-id": "ocid1.nodepool.oc1.iad.pool"
+        }
+        facts = node_facts([node])
+        self.assertEqual(facts["node_pools"], ["ocid1.nodepool.oc1.iad.pool"])
+        self.assertEqual(
+            (facts["cloud_provider"], facts["cloud_node_ids"]), ("oci", [OKE_INSTANCE_ID])
+        )
 
     def test_nodes_with_nothing_to_say_leave_every_field_out(self) -> None:
         self.assertEqual(node_facts([]), {})
@@ -1038,7 +1051,7 @@ class TestManagedClustersOfAzure(unittest.TestCase):
         assert found is not None
         self.assertIsNone(found.cluster)
 
-    def test_a_provider_with_no_managed_service_named_links_its_instances_only(self) -> None:
+    def test_an_instance_no_cluster_is_named_by_is_linked_alone(self) -> None:
         vm = make_node(
             "oci-vm",
             "oke-node",
@@ -1446,6 +1459,9 @@ class TestAddresses(unittest.TestCase):
         )
         for value in nothing:
             self.assertEqual(address(value), "", value)
+        longest = "x" * (MAX_ADDRESS - len(".example")) + ".example"
+        self.assertEqual(address(longest), longest + ":443")
+        self.assertEqual(address("x" + longest), "")
 
     def test_the_field_holds_addresses_and_the_node_group(self) -> None:
         held = control_plane([EKS_ENDPOINT, EKS_ENDPOINT + ":443", None, "a/b"], " RG-Nodes ")

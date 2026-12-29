@@ -198,8 +198,8 @@ FEATURES: Tuple[Feature, ...] = (
         FF_FEATURE_SITE_ROTATION_ATTESTATION,
         product=PRODUCT_ROTATION,
         attributes=(*PLACEMENT_ATTRIBUTES, *ROTATION_POSTURE),
-        # An AWS resource's region is its location only while placement is read.
-        carriers=(("AWS", ("location",)),),
+        # The region of an AWS or OCI resource is its location only while placement is read.
+        carriers=(("AWS", ("location",)), ("OCI", ("location",))),
     ),
     # The CMDB as the system of record (ADR 0045).
     Feature(FF_FEATURE_CMDB_FIRST, product=PRODUCT_CMDB, attributes=CMDB_FIRST_ATTRIBUTES),
@@ -381,11 +381,13 @@ def _check(feature: Feature, needing: Mapping[str, str]) -> None:
             raise FeatureManifestError(
                 f"Feature {flag} needs {feature.needs}, which needs a flag itself."
             )
-    carried = tuple(name for _, names in feature.carriers for name in names)
     for group, known, what in (
         (feature.attributes, DEFAULT_ATTRIBUTE_REGISTRY, "attribute"),
         (feature.types, DEFAULT_TYPE_REGISTRY, "type registry key"),
-        (carried, DEFAULT_ATTRIBUTE_REGISTRY, "carried attribute"),
+        *(
+            (names, DEFAULT_ATTRIBUTE_REGISTRY, "carried attribute")
+            for _, names in feature.carriers
+        ),
     ):
         unknown = sorted(set(group) - set(known))
         if unknown or len(set(group)) != len(group):

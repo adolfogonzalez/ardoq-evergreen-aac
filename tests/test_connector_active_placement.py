@@ -491,6 +491,9 @@ class CloudConnectorTest(ConfigSandbox):
         )
         self.assertEqual(shape(off_nodes), shape(on_nodes))
         self.assertFalse(placed(off_nodes[-1]))
+        self.assertNotIn("location", off_nodes[-1].extra_fields)
+        # The region reaches the field a location does, as an AWS one does.
+        self.assertEqual(on_nodes[-1].extra_fields["location"], "us-phoenix-1")
         self.assertEqual(
             placed(on_nodes[-1]),
             {

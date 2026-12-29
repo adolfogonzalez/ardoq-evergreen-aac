@@ -423,3 +423,9 @@ from the newest reading, and only a name that exactly one record states ties a
 call. Calls to a managed database, a storage account or a web app by its own name
 therefore end at its record. DNS is still not asked, a short name still ties
 nothing, and `Unidentified target` stays for every other name.
+
+## Note, 2026-12-28: Google Cloud and Oracle Cloud are read too
+
+ADR 0087 adds a reader for each. The contract, the states and the views of this
+record are unchanged; the rule of which end called and the tie of an address to
+an instance are now modules the readers share.

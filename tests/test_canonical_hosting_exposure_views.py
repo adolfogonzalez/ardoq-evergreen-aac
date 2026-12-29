@@ -810,6 +810,24 @@ class TestTheLinks(unittest.TestCase):
             one(scenario.links(), link_type=sql.LINK_CLUSTER_IS)["to_enterprise_entity_id"], "odd"
         )
 
+    def test_a_cluster_of_oracle_cloud_is_found_by_its_id(self) -> None:
+        # The run keeps the ID beside the name, which two clusters may share.
+        ids = {n: f"ocid1.cluster.oc1.iad.example{n}" for n in ("one", "two")}
+        managed = [
+            records.cloud("OCI", f"oke-{n}", f"oke-{n}", "ClustersCluster", oci_id=ocid)
+            for n, ocid in ids.items()
+        ]
+        cluster = records.cluster_estate()[0]
+        cluster.extra_fields.update(records.footing(kubernetes_links.LINKED, "pay"))
+        cluster.extra_fields["kubernetes_cluster"].update(
+            cloud_provider="oci", cloud_node_ids=[], cloud_cluster_id=ids["two"]
+        )
+        scenario = HostingScenario().load(
+            {"OCI": [*records.oci_estate(), *managed], "Kubernetes": [cluster]}
+        )
+        row = one(scenario.links(), link_type=sql.LINK_CLUSTER_IS)
+        self.assertEqual(row["to_enterprise_entity_id"], "oke-two")
+
     def test_a_resource_of_the_name_that_is_no_managed_cluster_is_not_taken(self) -> None:
         cluster = records.cluster_estate()[0]
         cluster.extra_fields.update(records.footing(kubernetes_links.LINKED, "aks-nodes"))

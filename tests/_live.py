@@ -40,9 +40,10 @@ ESTATE_GCP = "ARDOQ_LIVE_ESTATE_GCP"
 ESTATE_GITHUB = "ARDOQ_LIVE_ESTATE_GITHUB"
 ESTATE_KUBERNETES = "ARDOQ_LIVE_ESTATE_KUBERNETES"
 ESTATE_OCI = "ARDOQ_LIVE_ESTATE_OCI"
-# The logs observed connections are read from (ADR 0080), each with a workload
-# that is known to have called another in the window read: Azure's by resource
-# ID, and by host name for what an application called; AWS's by instance ID.
+# The logs observed connections are read from (ADR 0080, ADR 0087), each with a
+# workload that is known to have called another in the window read: Azure's by
+# resource ID, and by host name for what an application called; AWS's by instance
+# ID; Google Cloud's as project/zone/name; Oracle Cloud's by OCID.
 AZURE_TELEMETRY_WORKSPACE = "ARDOQ_LIVE_AZURE_TELEMETRY_WORKSPACE"
 AZURE_COMPONENT = "ARDOQ_LIVE_AZURE_COMPONENT"
 AZURE_COMPONENT_CALLED = "ARDOQ_LIVE_AZURE_COMPONENT_CALLED"
@@ -53,6 +54,13 @@ AWS_FLOW_LOG_REGION = "ARDOQ_LIVE_AWS_FLOW_LOG_REGION"
 AWS_FLOW_LOG_GROUP = "ARDOQ_LIVE_AWS_FLOW_LOG_GROUP"
 AWS_INSTANCE = "ARDOQ_LIVE_AWS_INSTANCE"
 AWS_INSTANCE_CALLED = "ARDOQ_LIVE_AWS_INSTANCE_CALLED"
+GCP_FLOW_LOG_DATASET = "ARDOQ_LIVE_GCP_FLOW_LOG_DATASET"
+GCP_INSTANCE = "ARDOQ_LIVE_GCP_INSTANCE"
+GCP_INSTANCE_CALLED = "ARDOQ_LIVE_GCP_INSTANCE_CALLED"
+OCI_FLOW_LOG = "ARDOQ_LIVE_OCI_FLOW_LOG"
+OCI_COMPARTMENT = "ARDOQ_LIVE_OCI_COMPARTMENT"
+OCI_INSTANCE = "ARDOQ_LIVE_OCI_INSTANCE"
+OCI_INSTANCE_CALLED = "ARDOQ_LIVE_OCI_INSTANCE_CALLED"
 # GitHub's dependency reports (ADR 0082): a token that may read, and the public
 # repositories to ask about, as owner/name with a comma between two.
 GITHUB_TOKEN = "ARDOQ_LIVE_GITHUB_TOKEN"  # noqa: S105 - a variable's name

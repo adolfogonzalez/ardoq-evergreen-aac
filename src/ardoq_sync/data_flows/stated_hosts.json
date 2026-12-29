@@ -30,6 +30,9 @@
         "status.url", "metadata.annotations.'run.googleapis.com/urls'[]", "uri", "urls[]"
       ],
       "sqladmin.googleapis.com/Instance": ["dnsName"]
+    },
+    "OCI": {
+      "AutonomousDatabase": ["connectionUrls.apexUrl", "connectionUrls.ordsUrl", "privateEndpoint"]
     }
   }
 }

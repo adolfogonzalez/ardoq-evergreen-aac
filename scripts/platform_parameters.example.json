@@ -289,26 +289,30 @@
       "flowLogGroups": ["/vpc/flow-logs", "eu-west-2:/vpc/flow-logs"]
     },
     "gcp": {
-      "$comment": "The JSON key of a service account that holds roles/cloudasset.viewer and roles/serviceusage.serviceUsageConsumer on the project; the source reads the project the key names. The Google Cloud identity source (ADR 0055) reads the same project with the same key and has no setting of its own; it needs roles/cloudasset.viewer on each folder and the organisation above the project to see the roles held there.",
+      "$comment": "The JSON key of a service account that holds roles/cloudasset.viewer and roles/serviceusage.serviceUsageConsumer on the project; the source reads the project the key names. The Google Cloud identity source (ADR 0055) reads the same project with the same key and has no setting of its own; it needs roles/cloudasset.viewer on each folder and the organisation above the project to see the roles held there. flowLogDatasets: the BigQuery datasets linked to the log buckets that hold VPC Flow Logs, each as project.dataset, at most ten (ADR 0087); leave it out to read none.",
       "serviceAccountJson": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/gcp-service-account-json"
-      }
+      },
+      "flowLogDatasets": ["example-logs-project.vpc_flow_logs"]
     },
     "cloudConnections": {
-      "$comment": "The logs the organisation already collects that say which cloud workload called which (ADR 0080); read only with feature.cloud_observed_connections.enabled on, and nothing here turns a log on. azureTelemetryWorkspaceIds: the Log Analytics workspaces (GUID, at most five) behind workspace-based Application Insights. azureTrafficWorkspaceIds: those traffic analytics writes to. The log groups of AWS are sources.aws.flowLogGroups. windowHours: how far back each run reads, 24 to 720 in whole days (default 24). Leave a kind out to read none of it.",
+      "$comment": "The logs the organisation already collects that say which cloud workload called which (ADR 0080); read only with feature.cloud_observed_connections.enabled on, and nothing here turns a log on. azureTelemetryWorkspaceIds: the Log Analytics workspaces (GUID, at most five) behind workspace-based Application Insights. azureTrafficWorkspaceIds: those traffic analytics writes to. The log groups of AWS are sources.aws.flowLogGroups, the datasets of Google Cloud sources.gcp.flowLogDatasets and the logs of Oracle Cloud sources.oci.flowLogs. windowHours: how far back each run reads, 24 to 720 in whole days (default 24). Leave a kind out to read none of it.",
       "azureTelemetryWorkspaceIds": ["1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e"],
       "azureTrafficWorkspaceIds": ["2c3d4e5f-6a7b-8c9d-0e1f-2a3b4c5d6e7f"],
       "windowHours": 24
     },
     "oci": {
-      "$comment": "An API signing key of a user that may search resources in the tenancy: the tenancy and user OCIDs, the key's fingerprint, the region and the private key (PEM).",
+      "$comment": "An API signing key of a user that may search resources in the tenancy: the tenancy and user OCIDs, the key's fingerprint, the region and the private key (PEM). flowLogs: the logs that hold VCN flow logs, each as compartment/log group/log with an OCID for each, at most ten (ADR 0087); leave it out to read none.",
       "tenancy": "ocid1.tenancy.oc1..aaaaaaaaexampletenancy",
       "user": "ocid1.user.oc1..aaaaaaaaexampleuser",
       "fingerprint": "12:34:56:78:9a:bc:de:f0:12:34:56:78:9a:bc:de:f0",
       "region": "eu-frankfurt-1",
       "keyContent": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/oci-api-private-key"
-      }
+      },
+      "flowLogs": [
+        "ocid1.compartment.oc1..aaaaaaaaexamplecompartment/ocid1.loggroup.oc1.eu-frankfurt-1.aaaaaaaaexampleloggroup/ocid1.log.oc1.eu-frankfurt-1.aaaaaaaaexamplelog"
+      ]
     },
     "vmware": {
       "$comment": "A session token or a user and password: the connector opens a vCenter session with the user and password when no token is set.",

@@ -18,6 +18,7 @@ from test_bootstrap_platform import bootstrap
 from ardoq_sync import feature_manifest
 from ardoq_sync.architecture.ardoq_blueprint import field_sources
 from ardoq_sync.connectors.aws import AWSConnector
+from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.default_registries import DEFAULT_ATTRIBUTE_REGISTRY, DEFAULT_TYPE_REGISTRY
 from ardoq_sync.feature_manifest import (
     FEATURES,
@@ -161,16 +162,17 @@ class TestCarriers(unittest.TestCase):
             changed(ROW, carriers=(("One", ("nope",)),)),
         )
 
-    def test_the_one_carrier_is_aws_for_a_location_with_placement(self) -> None:
+    def test_the_carriers_are_aws_and_oci_for_a_location_with_placement(self) -> None:
         self.assertEqual(
             feature_manifest.GATED_CARRIERS,
-            (
+            tuple(
                 (
                     flag_keys.FF_FEATURE_SITE_ROTATION_ATTESTATION,
                     "rotation",
-                    "AWS",
+                    source,
                     ("location",),
-                ),
+                )
+                for source in ("AWS", "OCI")
             ),
         )
 
@@ -189,7 +191,7 @@ class TestCarriers(unittest.TestCase):
     def test_a_carrier_s_connector_reads_placement_by_the_flag_of_its_row(self) -> None:
         # The row decides what the sync owns and the connector decides what it
         # states; the two agree only while both ask the same flag.
-        connectors = {"AWS": AWSConnector}
+        connectors = {"AWS": AWSConnector, "OCI": OCIConnector}
         for flag, _, source, _ in feature_manifest.GATED_CARRIERS:
             with self.subTest(source=source):
                 asked = FakeFlags(**{flag: True})

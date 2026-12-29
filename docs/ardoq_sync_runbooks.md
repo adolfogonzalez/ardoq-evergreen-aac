@@ -4839,10 +4839,11 @@ To check, compare the line `Publish target:` of `--verify-secrets` with
 
 ## Runbook 37: Read the Observed Connections of Cloud Workloads
 
-**When to use:** to show which Azure application, Azure virtual machine or EC2
-instance was seen to call what, beside the flows that are recorded, from logs
+**When to use:** to show which Azure application, or which virtual machine of
+Azure, AWS, Google Cloud or Oracle Cloud, was seen to call what, beside the flows that are recorded, from logs
 the organisation already collects
-([ADR 0080](adr/0080-read-observed-connections-from-logs-already-collected.md)).
+([ADR 0080](adr/0080-read-observed-connections-from-logs-already-collected.md),
+[ADR 0087](adr/0087-read-every-cloud-for-the-same-facts.md)).
 Off, nothing is asked. The platform never switches a log on: where a log does
 not exist yet, its owner decides, with its cost, and this runbook waits.
 
@@ -4853,6 +4854,8 @@ not exist yet, its owner decides, with its cost, and this runbook waits.
 | Azure | Application telemetry | A workspace-based Application Insights resource; its workspace holds `AppDependencies` and `AppRequests` |
 | Azure | Network traffic | Virtual network flow logs with traffic analytics; its workspace holds `NTANetAnalytics` |
 | AWS | VPC flow logs | Of the default format, to CloudWatch Logs, in a log group of the Standard class. A custom format, Amazon S3 and the Infrequent Access class are not read |
+| Google Cloud | VPC Flow Logs | With their metadata, in a log bucket upgraded to Observability Analytics and linked to a BigQuery dataset. A dataset filled by a log sink is not read |
+| Oracle Cloud | VCN flow logs | In a log of the Logging service. It answers for at most 14 days |
 
 **Prerequisites, by the owner of each log:**
 
@@ -4865,18 +4868,25 @@ not exist yet, its owner decides, with its cost, and this runbook waits.
    `logs:StartQuery`, `logs:GetQueryResults`, `logs:StopQuery` and
    `ec2:DescribeNetworkInterfaces`: each reads, or ends a query of the reader's
    own.
+3. Google Cloud: grant the source's service account `roles/bigquery.jobUser` on
+   its project and `roles/bigquery.dataViewer` on each linked dataset, and enable
+   the BigQuery API in the project.
+4. Oracle Cloud: add `Allow group <group> to read log-content in compartment
+   <compartment>` for the logs named.
 
 **Turning it on:**
 
 1. Name the logs: `AZURE_TELEMETRY_WORKSPACE_IDS` and
    `AZURE_TRAFFIC_WORKSPACE_IDS` with the workspace GUIDs, and
-   `AWS_FLOW_LOG_GROUPS` with `name` or `region:name`
-   (`sources.cloudConnections` and `sources.aws.flowLogGroups` of the bootstrap
-   parameters). Name a workspace in the list of a table it holds only: one that
+   `AWS_FLOW_LOG_GROUPS` with `name` or `region:name`, `GCP_FLOW_LOG_DATASETS`
+   with `project.dataset` and `OCI_FLOW_LOGS` with the OCIDs of
+   `compartment/log group/log` (`sources.cloudConnections`,
+   `sources.aws.flowLogGroups`, `sources.gcp.flowLogDatasets` and
+   `sources.oci.flowLogs` of the bootstrap parameters). Name a workspace in the list of a table it holds only: one that
    does not hold it is reported as a gap.
 2. Leave `CLOUD_CONNECTIONS_WINDOW_HOURS` at 24, or set whole days up to 720. A
-   longer window finds what runs weekly; CloudWatch Logs Insights is billed by
-   the data each run scans.
+   longer window finds what runs weekly; CloudWatch Logs Insights and BigQuery are
+   billed by the data each run scans.
 3. Turn on `feature.cloud_observed_connections.enabled` and run the sync and
    the canonical job.
 4. Read how each workload stands:
@@ -4908,6 +4918,12 @@ not exist yet, its owner decides, with its cost, and this runbook waits.
 | `Not read: a workspace holds no allowed flow ...`, `... no call of a server ...` | The table is there and empty for the window: the log is new or its workloads are quiet |
 | `Not read: a log group was not found` | The name or its region is wrong |
 | `Not read: a log group holds no flow log record of the default format ...` | A custom format, the Infrequent Access class, or a window with no traffic |
+| `... leave out the instance that logged them` | Google Cloud: switch the metadata of the subnet's flow log on |
+| `Not read: BigQuery refused the query of a dataset` | Google Cloud: the log line names the code. A quota that is used up and an interface that is not enabled are refused so |
+| `Not read: a network interface is in a subnet that is not listed ...` | Oracle Cloud: give the reader the compartment of that subnet. Until then nothing of the region is tied |
+| `... one network interface alone ...` | Google Cloud: the instance has several interfaces and the log is of a subnet. Check that each subnet is logged; the state stays, since no record says so |
+| `Not read: the window of a dataset holds more than a query may scan` | Google Cloud: shorten the window, or link a bucket that holds flow logs alone |
+| `Not read: a log was not found or may not be read` | Oracle Cloud gives one answer for both: check the OCIDs and the grant |
 | `Not read: no flow log group is named for the region` | Name the group of that region, or accept the gap |
 | `Not read: no answer came ...`, `the time to read the logs ran out` | Shorten the window or name fewer logs |
 
@@ -4921,7 +4937,7 @@ cloud gives it ends at its record, with `Stated host name` (ADR 0083); one calle
 by a custom domain or a bare service name does not. One that ends at `Unidentified
 address` went to an address no record, or more than one, holds, or whose holder
 in the cloud could not be settled, as behind a NAT gateway or a load balancer.
-The default format of an AWS flow log does not say who opened a connection, so
+No flow log of AWS, Google Cloud or Oracle Cloud says who opened a connection, so
 only a record from a port of 32768 or above to a lower one, or from a port of
 1024 or above to one below 512, is read as a call;
 a public address is kept only where it was called on a port below 1024. A

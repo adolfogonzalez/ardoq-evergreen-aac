@@ -390,6 +390,10 @@ OCI_ITEMS: List[Tuple[str, str, str]] = [
 ]
 
 
+# What a bucket states of its resilience is read with any flag off (ADR 0087).
+BUCKET_DETAILS = "query bucket resources return allAdditionalFields"
+
+
 class OciTest(ConfigSandbox):
     """An instance with a public address in a subnet whose security list opens
     SSH to the internet: the search of all resources returns no additional
@@ -439,7 +443,7 @@ class OciTest(ConfigSandbox):
 
     def test_off_one_search_and_no_node_carries_a_field(self) -> None:
         queries, data, nodes = self.fetch(False)
-        self.assertEqual(queries, [RESOURCE_SEARCH_QUERY])
+        self.assertEqual(queries, [RESOURCE_SEARCH_QUERY, BUCKET_DETAILS])
         self.assertTrue(all(nx.LEAVES not in record for record in data))
         self.assertTrue(all(not exposure(node) for node in nodes))
 
@@ -450,9 +454,11 @@ class OciTest(ConfigSandbox):
             queries,
             [
                 RESOURCE_SEARCH_QUERY,
+                BUCKET_DETAILS,
                 *(
                     f"query {kind} resources return allAdditionalFields"
                     for kind in OCI_DETAIL_TYPES
+                    if kind != "bucket"
                 ),
             ],
         )
@@ -499,8 +505,9 @@ class OciTest(ConfigSandbox):
     def test_a_type_that_cannot_be_searched_leaves_its_resources_unjudged(self) -> None:
         with self.assertLogs("ardoq_sync.connectors.oci.OCIConnector", "WARNING") as logged:
             _, _, nodes = self.fetch(True, failing=("securitylist", "bucket"))
-        self.assertEqual(len(logged.records), 2)
-        self.assertIn("securitylist resources are not reported", logged.output[0])
+        self.assertEqual(len(logged.records), 3)
+        self.assertIn("bucket", logged.output[0])
+        self.assertIn("securitylist resources are not reported", logged.output[1])
         by_name = named(nodes)
         # The subnet names a list nobody read: the instance cannot be judged.
         self.assertEqual(exposure(by_name["vm"])["internet_exposure"], UNKNOWN)

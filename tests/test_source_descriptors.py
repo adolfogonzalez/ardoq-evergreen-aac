@@ -5,7 +5,6 @@ written by hand agrees with them. A failure names the place to change."""
 import ast
 import dataclasses
 import importlib
-import inspect
 import json
 import re
 import sys
@@ -32,18 +31,15 @@ from test_bootstrap_platform import artefacts, field_specs, validators
 from ardoq_sync import default_registries, registries, source_descriptors
 from ardoq_sync.api.service import source_catalog
 from ardoq_sync.architecture import (
-    ai_products,
     ardoq_blueprint,
     ardoq_use_cases,
     cloud_network_catalogue,
     drift,
     network_exposure_catalogue,
     product_diagrams,
-    resiliency_evidence,
     technology_products,
 )
 from ardoq_sync.canonical import (
-    ai_governance,
     classification,
     hosting_exposure_sql,
     layout,
@@ -908,13 +904,6 @@ def cloud_lists() -> List[CloudList]:
             "_RESILIENCY_PROVIDERS",
         ),
         held(
-            "ai_governance.AI_CLOUD_TOKENS",
-            ai_governance.AI_CLOUD_TOKENS,
-            by_table,
-            f"{_PACKAGE}/canonical/ai_governance.py",
-            "AI_CLOUD_TOKENS",
-        ),
-        held(
             "scripts/_bootstrap_artefacts._NETWORK_ROLES",
             artefacts._NETWORK_ROLES,
             by_role,
@@ -947,6 +936,17 @@ def cloud_lists() -> List[CloudList]:
             "CLOUD_FIELDS",
         ),
         held(
+            "scripts/_bootstrap_servicenow_fields.CONNECTION_FIELDS",
+            (
+                str(field.named_value).partition("_")[0].lower()
+                for field in cloud_fields.CONNECTION_FIELDS
+                if field.path[-1] != "windowHours"
+            ),
+            by_provider,
+            "scripts/_bootstrap_servicenow_fields.py",
+            "CONNECTION_FIELDS",
+        ),
+        held(
             "platform_parameters.example.json, ardoq.workspaces",
             example["ardoq"]["workspaces"],
             by_role,
@@ -974,33 +974,11 @@ class LeftOut:
     still_true: Callable[[], bool]
 
 
-def no_oci_resiliency_reader() -> bool:
-    return '"oci"' not in inspect.getsource(resiliency_evidence.observe)
-
-
-def no_oci_ai_product() -> bool:
-    return all(source != "OCI" for source, _ in ai_products.AI_PRODUCTS)
-
-
-def oke_was_not_read_live() -> bool:
-    text = (CONNECTORS / "kubernetes_nodes.py").read_text(encoding="utf-8")
-    return "OKE was not read live" in text
-
-
-def no_oci_managed_service() -> bool:
-    return "oci" not in kubernetes_links.MANAGED_SERVICES
-
-
 def azure_reads_as_the_engine() -> bool:
     text = (CONNECTORS / "azure.py").read_text(encoding="utf-8")
     return "DefaultAzureCredential()" in text
 
 
-_NO_OCI_AI = LeftOut(
-    "no OCI resource type is an AI product (ai_products.AI_PRODUCTS), so nothing "
-    "read from OCI is judged for AI governance",
-    no_oci_ai_product,
-)
 _AZURE_IS_THE_ENGINE = LeftOut(
     "the Azure source reads as the engine's own identity (DefaultAzureCredential in "
     "connectors/azure.py), so a deployment gives it nothing beside its workspace",
@@ -1009,39 +987,28 @@ _AZURE_IS_THE_ENGINE = LeftOut(
 # A public cloud that a list of ``cloud_lists`` leaves out on purpose: the
 # list, the cloud and the reason. Anything else that is absent fails.
 CLOUDS_LEFT_OUT: Dict[Tuple[str, str], LeftOut] = {
-    ("product_diagrams._RESILIENCY_PROVIDERS", "OCI"): LeftOut(
-        "resiliency_evidence.observe reads the resiliency of AWS, Azure, GCP and "
-        "VMware resources and has no branch for an OCI one",
-        no_oci_resiliency_reader,
-    ),
-    ("ai_governance.AI_CLOUD_TOKENS", "OCI"): _NO_OCI_AI,
-    ("ardoq_use_cases, UC-13", "OCI"): _NO_OCI_AI,
-    ("ardoq_use_cases, the shadow AI broadcasts", "OCI"): _NO_OCI_AI,
-    ("kubernetes_links.MANAGED_SERVICES", "OCI"): LeftOut(
-        "no mark of an OKE cluster was read live, so no row says how an OCI "
-        "instance names its cluster; an OCI node is linked to its instance only",
-        oke_was_not_read_live,
-    ),
-    ("hosting_exposure_sql.MANAGED_CLUSTER_TYPES", "OCI"): LeftOut(
-        "the link step names no managed cluster of OCI "
-        "(kubernetes_links.MANAGED_SERVICES), so no cluster record says it is one "
-        "and no type of the OCI inventory is read as its cluster",
-        no_oci_managed_service,
-    ),
     ("scripts/_bootstrap_fields.SECTIONS", "Azure"): _AZURE_IS_THE_ENGINE,
     ("scripts/_bootstrap_servicenow_fields.CLOUD_FIELDS", "Azure"): _AZURE_IS_THE_ENGINE,
     ("platform_parameters.example.json, sources", "Azure"): _AZURE_IS_THE_ENGINE,
 }
 
 _FIELD_BY_FIELD = (
-    "which sources write one field is said field by field; a field of several "
-    "clouds is not asked of every cloud"
+    "which sources write one field is said field by field; FACTS_OF_SOME_CLOUDS "
+    "holds what several clouds write and one does not"
 )
 _BRANCHES = "branches for what one provider writes differently, not a list of clouds"
 _REPORT_NAMES = (
     "the name a report says each cloud by, paired strictly with the roles built "
     "from the trait: the module refuses to load with one too few"
 )
+# What several clouds write and one does not, though it is said field by field:
+# why. A field one cloud alone writes is of a product of its own.
+FACTS_OF_SOME_CLOUDS: Dict[str, str] = {
+    "Product_Capabilities": (
+        "the product reference describes products of Azure, AWS and VMware and none "
+        "of Google Cloud or Oracle Cloud yet (ADR 0087)"
+    ),
+}
 # A literal that names several clouds and is no list of clouds a new one
 # belongs in: how many there are under that name (None for any number) and why
 # the sweep passes them by.
@@ -1069,14 +1036,18 @@ LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
     ),
     (f"{_PACKAGE}/data_flows/stated_hosts.json", "/sources"): (
         1,
-        "the properties in which a cloud states a resource's host name are said cloud by "
-        "cloud; the search the OCI source asks answers none",
+        "the properties in which a cloud states a resource's host name are said cloud by cloud",
     ),
     (f"{_PACKAGE}/impact_coverage/rules.json", "/taggedSources"): (
         None,
         "the sources whose records are running resources that can carry an "
         "application key, VMware and Kubernetes among them: a judgement of the "
         "rules, and the views refuse a source the tables do not know",
+    ),
+    (f"{_PACKAGE}/feature_manifest.py", "FEATURES"): (
+        1,
+        "the clouds whose resources state a region and no location; "
+        "tests/test_feature_manifest.py holds them to what their connectors read",
     ),
     (f"{_PACKAGE}/architecture/ai_products.py", "AI_PRODUCTS"): (
         1,
@@ -1091,7 +1062,7 @@ LITERALS_PASSED_BY: Dict[Literal, Tuple[Optional[int], str]] = {
     ),
     (f"{_PACKAGE}/architecture/resiliency_evidence.py", "RESILIENCY_SOURCE_FIELDS"): (
         1,
-        "the leaf paths two connectors copy; which clouds resiliency is read from "
+        "the leaf paths three connectors copy; which clouds resiliency is read from "
         "is _RESILIENCY_PROVIDERS, held above",
     ),
     (f"{_PACKAGE}/architecture/resiliency_evidence.py", "observe (branches)"): (
@@ -1298,6 +1269,24 @@ class TestEveryPublicCloudIsNamed(unittest.TestCase):
             sorted(set(absent) - set(CLOUDS_LEFT_OUT)),
             sorted((where, "Nimbus") for where in places),
         )
+
+    def test_what_two_clouds_write_every_cloud_writes_or_a_reason_says_why_not(self) -> None:
+        elements = json.loads(
+            (ROOT / _PACKAGE / "cmdb_first/data_elements.json").read_text(encoding="utf-8")
+        )["elements"]
+        areas = json.loads(
+            (ROOT / _PACKAGE / "impact_coverage/rules.json").read_text(encoding="utf-8")
+        )["reviewAreas"]
+        written: Dict[str, Set[str]] = {
+            **{f"element {e['element']}": set(e.get("enrichedBy", ())) for e in elements},
+            **{f"area {a['area']}": set(a["sources"]) for a in areas},
+            **{name: set(held) for name, held in ardoq_blueprint.field_sources().items()},
+        }
+        clouds = set(sources_with(TRAIT_CLOUD))
+        in_part = {
+            name for name, held in written.items() if len(held & clouds) > 1 and clouds - held
+        }
+        self.assertEqual(in_part, set(FACTS_OF_SOME_CLOUDS))
 
     def test_every_literal_that_names_clouds_is_a_list_above_or_passed_by_with_a_reason(
         self,

@@ -28,17 +28,21 @@ from ardoq_sync.collibra_relation_rules import (
     parse_relation_rules,
 )
 from ardoq_sync.connectors.architecture_as_code import ArchitectureAsCodeConnector
+from ardoq_sync.data_flows import log_names
 from ardoq_sync.data_flows.observed import DEFAULT_WINDOW_HOURS, MAX_WINDOW_HOURS
 from ardoq_sync.setting_parsers import (
     FLOW_LOG_GROUP,
     MAX_AWS_ADDITIONAL_REGIONS,
     MAX_CONNECTION_WORKSPACES,
     MAX_FLOW_LOG_GROUPS,
+    MAX_NAMED_LOGS,
     ROTATION_BOUND_SETTINGS,
     SERVICENOW_BUSINESS_COLUMNS,
     RotationBounds,
     parse_aws_regions,
     parse_flow_log_groups,
+    parse_gcp_flow_logs,
+    parse_oci_flow_logs,
     parse_window_hours,
     parse_workspace_ids,
     servicenow_tables,
@@ -706,6 +710,12 @@ class TestParameterFile(BootstrapCase):
         self.assertEqual(validators.MAX_CONNECTION_WORKSPACES, MAX_CONNECTION_WORKSPACES)
         self.assertEqual(validators.MAX_FLOW_LOG_GROUPS, MAX_FLOW_LOG_GROUPS)
         self.assertEqual(validators.FLOW_LOG_GROUP.pattern, FLOW_LOG_GROUP.pattern)
+        self.assertEqual(validators.MAX_NAMED_LOGS, MAX_NAMED_LOGS)
+        self.assertEqual(
+            validators.FLOW_LOG_DATASET.pattern,
+            rf"{log_names.PROJECT_ID.pattern}\.{log_names.DATASET_NAME.pattern}",
+        )
+        self.assertEqual(validators.OCI_FLOW_LOG.pattern, log_names.OCI_LOG_NAME.pattern)
         self.assertEqual(validators.DEFAULT_CONNECTION_WINDOW_HOURS, DEFAULT_WINDOW_HOURS)
         self.assertEqual(
             validators.CONNECTION_WINDOW_HOURS, (DEFAULT_WINDOW_HOURS, MAX_WINDOW_HOURS)
@@ -717,6 +727,12 @@ class TestParameterFile(BootstrapCase):
             parse_flow_log_groups(values["AWS_FLOW_LOG_GROUPS"], "AWS_FLOW_LOG_GROUPS"),
             (("", "/vpc/flow-logs"), ("eu-west-2", "/vpc/flow-logs")),
         )
+        self.assertEqual(
+            parse_gcp_flow_logs(values["GCP_FLOW_LOG_DATASETS"], "GCP_FLOW_LOG_DATASETS"),
+            (("example-logs-project", "vpc_flow_logs"),),
+        )
+        (flow_log,) = parse_oci_flow_logs(values["OCI_FLOW_LOGS"], "OCI_FLOW_LOGS")
+        self.assertTrue(flow_log.log.startswith("ocid1.log."))
         window = "CLOUD_CONNECTIONS_WINDOW_HOURS"
         self.assertEqual(parse_window_hours(values[window], window), 24)
         workspace = "1b2c3d4e-5f6a-7b8c-9d0e-1f2a3b4c5d6e"
@@ -729,6 +745,11 @@ class TestParameterFile(BootstrapCase):
             ),
             ("aws", "flowLogGroups", ["vpc flow"]),
             ("aws", "flowLogGroups", [f"group-{n}" for n in range(11)]),
+            ("gcp", "flowLogDatasets", ["vpc_flow_logs"]),
+            ("gcp", "flowLogDatasets", ["example-project.flows` UNION"]),
+            ("gcp", "flowLogDatasets", [f"example-project.flows_{n}" for n in range(11)]),
+            ("oci", "flowLogs", ["ocid1.log.oc1..a"]),
+            ("oci", "flowLogs", [f"{'/'.join(flow_log)}{n}" for n in range(11)]),
             ("cloudConnections", "windowHours", 23),
             ("cloudConnections", "windowHours", 25),
             ("cloudConnections", "windowHours", 744),

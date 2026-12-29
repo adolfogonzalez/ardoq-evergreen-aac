@@ -35,7 +35,7 @@ decision supersedes an earlier one rather than editing it.
 | [0027](0027-immutable-engine-settings-and-composed-sync-manager.md) | Pass the sync engine its settings as one immutable value and compose the sync manager | Accepted; note 2026-12-02 |
 | [0028](0028-read-only-mcp-server-over-governed-views.md) | Serve a read-only Model Context Protocol server over the read model and the Gold views | Accepted; notes 2026-12-02, 2026-12-26 (0078), 2026-12-27 (0081) |
 | [0029](0029-finos-calm-decorators-and-ccc-alignment.md) | Read FINOS CALM through the manifest validator, carry enterprise data in decorators, and map controls to the CCC catalogue | Accepted; note 2026-12-27 (0081) |
-| [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted |
+| [0030](0030-servicenow-ai-control-tower-and-finos-aigf-governance.md) | Read ServiceNow AI Control Tower behind a flag, recognise cloud AI services, and govern declared AI against a pinned FINOS AIGF catalogue | Accepted; note 2026-12-28 (0087) |
 | [0031](0031-automated-ardoq-use-case-enablement-and-readiness-governance.md) | Fill the default registries, stamp posture on components, and govern Ardoq readiness by blueprint, audit and signed evidence | Accepted |
 | [0032](0032-servicenow-ham-sam-and-vulnerability-response.md) | Read ServiceNow HAM, SAM and Vulnerability Response as facts folded onto the records the estate already has | Accepted |
 | [0033](0033-active-site-and-host-rotation-attestation.md) | Record where each application is active and keep signed proof that it rotated | Accepted; notes 2026-12-07, 2026-12-08 |
@@ -57,7 +57,7 @@ decision supersedes an earlier one rather than editing it.
 | [0049](0049-network-exposure-from-the-cloud-inventories.md) | Read whether the internet reaches a cloud resource from the inventories the connectors already read | Accepted; note 2026-12-26 (0076) |
 | [0050](0050-architecture-scorecards-from-one-rules-file.md) | Score each application against the Well-Architected pillars and the cyber resiliency objectives from one rules file | Accepted |
 | [0051](0051-data-stores-stamped-from-one-rules-file.md) | Say what a data architect acts on, on every data store, from one rules file | Accepted |
-| [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted |
+| [0052](0052-kubernetes-clusters-linked-to-cloud-resources.md) | Link a Kubernetes cluster to the cloud resources it runs on, from the node listing it already reads | Accepted; note 2026-12-28 (0087) |
 | [0053](0053-vmware-platform-properties-from-the-vi-json-api.md) | Read VMware platform properties from vCenter's Virtual Infrastructure JSON API | Accepted; note 2026-12-20 |
 | [0054](0054-aws-iam-identities-beside-entra-id.md) | Read AWS IAM identities beside Microsoft Entra ID, in fields every identity source shares: roles, users, credentials, privilege and trust | Accepted |
 | [0055](0055-google-cloud-identity-from-cloud-asset-inventory.md) | Read Google Cloud identity from Cloud Asset Inventory: service accounts, their keys, what each may do, who may act as it and what runs as it, in the fields every identity source shares | Accepted |
@@ -85,13 +85,14 @@ decision supersedes an earlier one rather than editing it.
 | [0077](0077-say-what-a-failure-reaches-and-what-the-data-answers.md) | Say what a failure reaches and what the data answers, and never call a guess a finding | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082) |
 | [0078](0078-give-a-reviewer-one-pack-for-an-application.md) | Give a reviewer one pack for an application, and add nothing to what the views say | Accepted; notes 2026-12-26 (0079), 2026-12-27 (warehouse run, 0082, 0083) |
 | [0079](0079-tie-policy-and-drift-findings-to-an-application.md) | Tie policy and drift findings to an application by identifiers, and say when an engine was not read | Accepted |
-| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083) |
+| [0080](0080-read-observed-connections-from-logs-already-collected.md) | Read the connections of cloud workloads from logs already collected, as totals, and say what was not read | Accepted; notes 2026-12-27 (warehouse run, 0083), 2026-12-28 (0087) |
 | [0081](0081-say-what-is-proven-and-on-which-record.md) | Say what is proven of each source and feature, and on which record | Accepted |
 | [0082](0082-read-the-libraries-of-a-repository-from-the-report-github-makes.md) | Read the libraries of a repository from the report GitHub makes, and follow its one redirect | Accepted; note 2026-12-27 (0083) |
-| [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted |
+| [0083](0083-store-the-rows-of-the-heavy-gold-views-once-a-run.md) | Store the rows of the heavy Gold views once a run, and state only what a source states | Accepted; note 2026-12-28 (0087) |
 | [0084](0084-show-the-decisions-that-govern-an-application.md) | Show the decisions that govern an application, and never what they say | Accepted |
 | [0085](0085-keep-what-servicenow-holds-back.md) | Keep what ServiceNow holds back | Accepted |
 | [0086](0086-one-component-for-each-real-thing.md) | One component for each real thing | Accepted |
+| [0087](0087-read-every-cloud-for-the-same-facts.md) | Read every cloud for the same facts | Accepted |
 
 New records copy the structure of 0001 and take the next number. A correction
 that does not change a decision is added as a dated note at the end of the

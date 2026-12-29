@@ -4,8 +4,8 @@ its credentials and every table the connector reads, the AI Control Tower's
 Vulnerability Response tables (ADR 0032). Then what placement and rotation
 attestation adds (ADR 0033): the AWS regions read beside the primary one and the
 four limits of the ledgers. Last, the credentials the AWS, GCP and OCI sources
-read, and the logs the connections of cloud workloads are read from (ADR 0080).
-Standard library only, like the script.
+read, and the logs the connections of cloud workloads are read from (ADR 0080,
+ADR 0087). Standard library only, like the script.
 """
 
 # One script split by responsibility: underscore names are private to the
@@ -29,12 +29,15 @@ from _bootstrap_validators import (
     AWS_REGION_NAME,
     CONNECTION_WINDOW_HOURS,
     DEFAULT_CONNECTION_WINDOW_HOURS,
+    FLOW_LOG_DATASET,
     FLOW_LOG_GROUP,
     MAX_AWS_ADDITIONAL_REGIONS,
     MAX_CONNECTION_WORKSPACES,
     MAX_FLOW_LOG_GROUPS,
+    MAX_NAMED_LOGS,
     MAX_SERVICENOW_AI_KEYWORDS,
     MAX_SERVICENOW_AI_TABLES,
+    OCI_FLOW_LOG,
     ROTATION_BOUNDS,
     https_url,
     id_list,
@@ -449,7 +452,7 @@ CLOUD_FIELDS: Tuple[Field, ...] = (
 _WORKSPACES = id_list(_GUID, "a workspace GUID", MAX_CONNECTION_WORKSPACES)
 
 # The logs the organisation already collects that say which cloud workload
-# called which (ADR 0080). Each kind left out is not read.
+# called which (ADR 0080, ADR 0087). Each kind left out is not read.
 CONNECTION_FIELDS: Tuple[Field, ...] = (
     Field(
         "cloud_connections",
@@ -477,6 +480,24 @@ CONNECTION_FIELDS: Tuple[Field, ...] = (
         False,
         kind="list",
         named_value="AWS_FLOW_LOG_GROUPS",
+    ),
+    Field(
+        "gcp",
+        (*_SOURCES, "gcp", "flowLogDatasets"),
+        "BigQuery datasets linked to log buckets of VPC Flow Logs (project.dataset, blank: none)",
+        id_list(FLOW_LOG_DATASET, "a project.dataset name", MAX_NAMED_LOGS),
+        False,
+        kind="list",
+        named_value="GCP_FLOW_LOG_DATASETS",
+    ),
+    Field(
+        "oci",
+        (*_SOURCES, "oci", "flowLogs"),
+        "Logs of VCN flow logs (compartment/log group/log, an OCID each, blank: none)",
+        id_list(OCI_FLOW_LOG, "a compartment/log group/log name", MAX_NAMED_LOGS),
+        False,
+        kind="list",
+        named_value="OCI_FLOW_LOGS",
     ),
     Field(
         "cloud_connections",

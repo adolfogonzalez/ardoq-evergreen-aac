@@ -110,6 +110,7 @@ MANAGED_CLUSTER_TYPES: Mapping[str, Tuple[str, ...]] = {
     ),
     "aws": ("aws-eks-cluster",),
     "gcp": ("container.googleapis.com/cluster",),
+    "oci": ("clusterscluster",),
 }
 
 LINK_TAGGED = "Tagged with the application key"
@@ -448,7 +449,8 @@ def _cluster_field(name: str) -> str:
 def cloud_ids(catalog: str, schemas: CanonicalSchemas) -> str:
     """Every record of a cloud's newest batch that carries the ID its provider
     knows it by, lower-cased as the run compares them, with the name the run
-    knows a managed cluster by: the last part of its ID, and at AWS the ID."""
+    knows a managed cluster by: the last part of its ID, and at AWS and Oracle
+    Cloud the ID."""
     selects: List[str] = []
     for provider, source in PROVIDER_SOURCES.items():
         table, newest = _newest(catalog, schemas, source)
@@ -480,7 +482,8 @@ def links(
         "SELECT source_system, source_record_id, _ingest_batch_id AS batch_id, "  # noqa: S608
         f"{_cluster_field('cloud_provider')} AS provider, "
         f"{cluster_status()} AS link_status, "
-        f"{_cluster_field('cloud_cluster_name')} AS cloud_name, "
+        f"coalesce({_cluster_field('cloud_cluster_id')}, "
+        f"{_cluster_field('cloud_cluster_name')}) AS cloud_name, "
         "from_json(get_json_object(attributes_json, "
         "'$.extra_fields.kubernetes_cluster.cloud_node_ids'), 'ARRAY<STRING>') AS node_ids "
         f"FROM {kubernetes} WHERE {newest} AND entity_type = '{CLUSTER_TYPE}'"

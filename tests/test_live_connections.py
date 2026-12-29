@@ -1,4 +1,5 @@
-"""Opt-in: the connections of cloud workloads, read from real logs (ADR 0080).
+"""Opt-in: the connections of cloud workloads, read from real logs (ADR 0080,
+ADR 0087).
 
 Each class runs one reader as shipped, with the queries as shipped, against the
 logs its variables name, and is skipped without them. The variables also name a
@@ -27,6 +28,13 @@ from _live import (
     AZURE_MACHINE_CALLED,
     AZURE_TELEMETRY_WORKSPACE,
     AZURE_TRAFFIC_WORKSPACE,
+    GCP_FLOW_LOG_DATASET,
+    GCP_INSTANCE,
+    GCP_INSTANCE_CALLED,
+    OCI_COMPARTMENT,
+    OCI_FLOW_LOG,
+    OCI_INSTANCE,
+    OCI_INSTANCE_CALLED,
     have,
     setting,
 )
@@ -37,6 +45,12 @@ from ardoq_sync.connectors.azure_connections import (
     MACHINE_TYPE,
     AzureConnectionReader,
 )
+from ardoq_sync.connectors.gcp_connections import GcpConnectionReader
+from ardoq_sync.connectors.oci_connections import (
+    INSTANCE_TYPE,
+    SUBNET_TYPE,
+    OciFlowLogReader,
+)
 from ardoq_sync.data_flows.observed import (
     CONNECTIONS_FIELD,
     DEFAULT_WINDOW_HOURS,
@@ -45,6 +59,7 @@ from ardoq_sync.data_flows.observed import (
     RECORD_KEY,
     STATUS_FIELD,
 )
+from ardoq_sync.setting_parsers import parse_gcp_flow_logs, parse_oci_flow_logs
 
 CALLER, CALLED = "caller", "called"
 Fields = Mapping[str, Dict[str, Any]]
@@ -145,6 +160,64 @@ class LiveFlowLogs(ConnectionCase):
                 "Not read: permission to query a log group is refused",
             ),
         )
+
+
+@unittest.skipUnless(
+    have(GCP_FLOW_LOG_DATASET, GCP_INSTANCE, GCP_INSTANCE_CALLED),
+    "set the variables of the Google Cloud flow logs",
+)
+class LiveGoogleFlowLogs(ConnectionCase):
+    def read(self, dataset: str) -> Fields:
+        credentials, _ = importlib.import_module("google.auth").default()
+        datasets = parse_gcp_flow_logs(dataset, GCP_FLOW_LOG_DATASET)
+        reader = GcpConnectionReader.create(
+            datasets[0].project, credentials, datasets, DEFAULT_WINDOW_HOURS
+        )
+        self.addCleanup(reader.close)
+        instances = {setting(GCP_INSTANCE): CALLER, setting(GCP_INSTANCE_CALLED): CALLED}
+        # Each of the test machines has one interface.
+        return reader.fields(instances, {path: [[]] for path in instances})
+
+    def test_which_instance_an_instance_called_is_read(self) -> None:
+        connection = self.assert_seen(self.read(setting(GCP_FLOW_LOG_DATASET)), RECORD_KEY, CALLED)
+        self.assertIn(connection[PROTOCOLS_KEY], ("TCP", "UDP", "TCP, UDP"))
+
+    def test_a_dataset_that_does_not_exist_is_not_read(self) -> None:
+        project = setting(GCP_FLOW_LOG_DATASET).partition(".")[0]
+        fields = self.read(f"{project}.no_such_dataset_{uuid.uuid4().hex}")
+        self.assertTrue(str(fields[CALLER][STATUS_FIELD]).startswith("Not read: "))
+
+
+@unittest.skipUnless(
+    have(OCI_FLOW_LOG, OCI_COMPARTMENT, OCI_INSTANCE, OCI_INSTANCE_CALLED),
+    "set the variables of the Oracle Cloud flow logs",
+)
+class LiveOracleFlowLogs(ConnectionCase):
+    def read(self, log: str) -> Fields:
+        oci = importlib.import_module("oci")
+        search = importlib.import_module("oci.loggingsearch")
+        config = oci.config.from_file()
+        reader = OciFlowLogReader(
+            search.LogSearchClient(config),
+            oci.core.ComputeClient(config),
+            oci.core.VirtualNetworkClient(config),
+            parse_oci_flow_logs(log, OCI_FLOW_LOG),
+            DEFAULT_WINDOW_HOURS,
+            search.models.SearchLogsDetails,
+        )
+        place = [setting(OCI_COMPARTMENT)]
+        return reader.fields(
+            {setting(OCI_INSTANCE): CALLER, setting(OCI_INSTANCE_CALLED): CALLED},
+            {INSTANCE_TYPE: place, SUBNET_TYPE: place},
+        )
+
+    def test_which_instance_an_instance_called_is_read(self) -> None:
+        connection = self.assert_seen(self.read(setting(OCI_FLOW_LOG)), RECORD_KEY, CALLED)
+        self.assertIn(connection[PROTOCOLS_KEY], ("TCP", "UDP", "TCP, UDP"))
+
+    def test_a_log_that_does_not_exist_is_not_read(self) -> None:
+        fields = self.read(f"{setting(OCI_FLOW_LOG)}x")
+        self.assertTrue(str(fields[CALLER][STATUS_FIELD]).startswith("Not read: "))
 
 
 if __name__ == "__main__":

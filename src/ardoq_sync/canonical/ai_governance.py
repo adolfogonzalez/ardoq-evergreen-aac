@@ -17,6 +17,7 @@ from ardoq_sync.architecture.ai_products import (
 from ardoq_sync.canonical import classification as classes
 from ardoq_sync.canonical.layout import ACTIVE, SOURCE_TABLE_TOKENS
 from ardoq_sync.csdm import AI_CSDM_CLASSES, AI_RUNTIME_CLASSES
+from ardoq_sync.source_descriptors import TRAIT_CLOUD, sources_with
 from ardoq_sync.store.uc_semantics import Semantics, semantics_for
 
 AI_RISK_TIER = "ai_risk_tier"
@@ -46,7 +47,9 @@ GROUNDED_ON_PATH = "$.groundedOn"
 SERVICENOW = "ServiceNow"
 AI_RUNTIME_ENTITY_CLASSES: Tuple[str, ...] = (classes.AI_FUNCTION, classes.AI_APPLICATION)
 # The sources whose discovered resources may be AI ones.
-AI_CLOUD_TOKENS: Tuple[str, ...] = tuple(SOURCE_TABLE_TOKENS[s] for s in ("AWS", "Azure", "GCP"))
+AI_CLOUD_TOKENS: Tuple[str, ...] = tuple(
+    SOURCE_TABLE_TOKENS[source] for source in sources_with(TRAIT_CLOUD)
+)
 _UNCONDITIONAL_TYPE_KEYS: Tuple[str, ...] = tuple(
     key for key in AI_RESOURCE_TYPE_KEYS if key != AZURE_COGNITIVE_ACCOUNT
 )

@@ -34,6 +34,7 @@ from typing import (
 
 from ardoq_sync.canonical.layout import CanonicalSchemas
 from ardoq_sync.collibra_relation_rules import RelationRule
+from ardoq_sync.data_flows.log_names import Dataset, OciLog
 from ardoq_sync.engine_settings import SETTING_NAMES, EngineSettings
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings
 from ardoq_sync.masking.views import ViewMasking
@@ -174,6 +175,8 @@ class Config(metaclass=_SettingsFacade):
     AZURE_TELEMETRY_WORKSPACE_IDS: Sequence[str]
     AZURE_TRAFFIC_WORKSPACE_IDS: Sequence[str]
     AWS_FLOW_LOG_GROUPS: Sequence[FlowLogGroup]
+    GCP_FLOW_LOG_DATASETS: Sequence[Dataset]
+    OCI_FLOW_LOGS: Sequence[OciLog]
     CLOUD_CONNECTIONS_WINDOW_HOURS: int
     GCP_ARDOQ_WORKSPACE_ID: Optional[str]
     OCI_ARDOQ_WORKSPACE_ID: Optional[str]

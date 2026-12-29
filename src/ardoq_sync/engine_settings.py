@@ -38,6 +38,7 @@ from ardoq_sync.collibra_relation_rules import (
     RelationRule,
     parse_relation_rules,
 )
+from ardoq_sync.data_flows.log_names import Dataset, OciLog
 from ardoq_sync.data_flows.observed import DEFAULT_WINDOW_HOURS
 from ardoq_sync.entrio.settings import EntrioEnrichmentSettings, entrio_enrichment_settings
 from ardoq_sync.intel.gti import DEFAULT_REQUEST_BUDGET as DEFAULT_GTI_REQUEST_BUDGET
@@ -86,7 +87,9 @@ from ardoq_sync.setting_parsers import (
     parse_aws_regions,
     parse_bounded_int,
     parse_flow_log_groups,
+    parse_gcp_flow_logs,
     parse_link_reference_type,
+    parse_oci_flow_logs,
     parse_reference_ids,
     parse_reference_type,
     parse_report_names,
@@ -317,13 +320,17 @@ class EngineSettings:
     azure_ardoq_workspace_id: Optional[str] = None
     aws_ardoq_workspace_id: Optional[str] = None
     aws_additional_regions: Tuple[str, ...] = ()
-    # Where the connections of cloud workloads are read from (ADR 0080): the
-    # Log Analytics workspaces that hold application telemetry and those that
-    # hold traffic analytics, and the log groups that hold VPC flow logs. A kind
-    # with none is not read.
+    # Where the connections of cloud workloads are read from (ADR 0080, ADR
+    # 0089): the Log Analytics workspaces that hold application telemetry and
+    # those that hold traffic analytics, the log groups that hold VPC flow logs
+    # of AWS, the BigQuery datasets linked to the log buckets that hold those of
+    # Google Cloud, and the logs that hold VCN flow logs. A kind with none is
+    # not read.
     azure_telemetry_workspace_ids: Tuple[str, ...] = ()
     azure_traffic_workspace_ids: Tuple[str, ...] = ()
     aws_flow_log_groups: Tuple[FlowLogGroup, ...] = ()
+    gcp_flow_log_datasets: Tuple[Dataset, ...] = ()
+    oci_flow_logs: Tuple[OciLog, ...] = ()
     cloud_connections_window_hours: int = DEFAULT_WINDOW_HOURS
     gcp_ardoq_workspace_id: Optional[str] = None
     oci_ardoq_workspace_id: Optional[str] = None
@@ -844,6 +851,10 @@ def _source_settings(s: SecretsManager) -> Dict[str, Any]:
     values["aws_flow_log_groups"] = parse_flow_log_groups(
         s.get_secret("AWS_FLOW_LOG_GROUPS"), "AWS_FLOW_LOG_GROUPS"
     )
+    values["gcp_flow_log_datasets"] = parse_gcp_flow_logs(
+        s.get_secret("GCP_FLOW_LOG_DATASETS"), "GCP_FLOW_LOG_DATASETS"
+    )
+    values["oci_flow_logs"] = parse_oci_flow_logs(s.get_secret("OCI_FLOW_LOGS"), "OCI_FLOW_LOGS")
     values["cloud_connections_window_hours"] = parse_window_hours(
         s.get_secret("CLOUD_CONNECTIONS_WINDOW_HOURS"), "CLOUD_CONNECTIONS_WINDOW_HOURS"
     )

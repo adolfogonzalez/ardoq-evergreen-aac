@@ -1833,6 +1833,30 @@ class TestOCIConnector(ConfigSandbox):
         pages = [c.kwargs.get("page") for c in client.search_resources.call_args_list]
         self.assertEqual(pages, [None, "p2", "p3"])
 
+    def test_a_resource_that_is_gone_is_not_listed(self):
+        # The search goes on answering a terminated instance for a while. One
+        # being deleted, or whose deletion is only scheduled, is still there.
+        states = {
+            "running": "RUNNING",
+            "ended": "TERMINATED",
+            "worded": "Terminated",
+            "deleted": "DELETED",
+            "deleting": "DELETING",
+            "scheduled": "PENDING_DELETION",
+            "stateless": None,
+        }
+        listed = self._page(list(states))
+        for item, state in zip(listed.data.items, states.values(), strict=True):
+            item.lifecycle_state = state
+            item.additional_details = {"kmsKeyId": item.identifier}
+        client = MagicMock()
+        client.search_resources.return_value = listed
+        there = ["running", "deleting", "scheduled", "stateless"]
+        with patch("ardoq_sync.connectors.oci.StructuredSearchDetails", _search_details):
+            connector = OCIConnector(client, "t")
+            self.assertEqual([r["identifier"] for r in connector.fetch_data()], there)
+            self.assertEqual(list(connector._additional_fields("bucket")), there)
+
     def test_more_pages_than_the_limit_fail_the_source(self):
         client = MagicMock()
 

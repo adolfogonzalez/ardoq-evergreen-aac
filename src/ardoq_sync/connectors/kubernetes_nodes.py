@@ -1,7 +1,7 @@
 """What a cluster's nodes say of the machines it runs on (ADR 0052).
 
 A node names the cloud instance it is by ``spec.providerID``, the pool it
-belongs to by a label each managed service sets, and its kubelet, operating
+belongs to by a mark each managed service sets, and its kubelet, operating
 system and architecture in ``status.nodeInfo``. All of it is in the node
 listing the connector already reads, so nothing more is requested and the
 read-only role needs nothing more.
@@ -61,12 +61,14 @@ MAX_INSTANCE_ID = 512
 _FORMULA_STARTS = ("=", "+", "-", "@")
 
 # The label each managed service puts its pool's name in, as seen live on GKE,
-# EKS and AKS. OKE was not read live, so its pools are not named.
+# EKS and AKS.
 POOL_LABELS: Tuple[str, ...] = (
     "cloud.google.com/gke-nodepool",
     "eks.amazonaws.com/nodegroup",
     "kubernetes.azure.com/agentpool",
 )
+# OKE names no pool on a node, as seen live: an annotation holds the pool's OCID.
+POOL_ANNOTATION = "oci.oraclecloud.com/node-pool-id"
 INSTANCE_TYPE_LABEL = "node.kubernetes.io/instance-type"
 
 _GCE = re.compile(r"^gce://([a-z0-9.:-]+)/([a-z0-9-]+)/([a-z0-9-]+)$")
@@ -80,8 +82,8 @@ _AZURE = re.compile(
     re.IGNORECASE,
 )
 _AZURE_SCALE_SET_MEMBER = re.compile(r"(/virtualmachinescalesets/[^/]+)/virtualmachines/[^/]+$")
-# Not read live: Oracle's cloud controller manager writes the instance OCID, with
-# or without the scheme, in its published source.
+# As seen live, the OCID of the instance alone. Oracle's cloud controller manager
+# also takes it after its scheme, in its published source.
 _OCI = re.compile(r"^(?:oci://)?(ocid1\.instance\.[a-z0-9._-]+)$")
 
 
@@ -145,6 +147,14 @@ def safe_words(value: object) -> str:
     return words_within(_shown(value), MAX_TEXT)
 
 
+def _pool(node: Mapping[str, Any]) -> str:
+    """The pool a node says it belongs to: its name, or the ID it has instead."""
+    metadata = _mapping(node, "metadata")
+    labels = _mapping(metadata, "labels")
+    named = next((labels.get(key) for key in POOL_LABELS if labels.get(key)), None)
+    return safe_text(named or _mapping(metadata, "annotations").get(POOL_ANNOTATION))
+
+
 def _values(found: Sequence[str], limit: int = MAX_VALUES) -> List[str]:
     return sorted({value for value in found if value})[:limit]
 
@@ -172,9 +182,7 @@ def node_facts(nodes: Sequence[Mapping[str, Any]]) -> Row:
     instances: Dict[str, List[str]] = {}
     for node in nodes:
         labels = _mapping(_mapping(node, "metadata"), "labels")
-        pools.append(
-            next((safe_text(labels.get(key)) for key in POOL_LABELS if labels.get(key)), "")
-        )
+        pools.append(_pool(node))
         types.append(safe_text(labels.get(INSTANCE_TYPE_LABEL)))
         info = _mapping(_mapping(node, "status"), "nodeInfo")
         kubelets.append(safe_text(info.get("kubeletVersion")))

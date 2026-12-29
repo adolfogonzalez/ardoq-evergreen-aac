@@ -476,7 +476,7 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     (("IBM_ACE", "IBM_B2BI"), ("protocol_type",)),
     (("ServiceNow", "Lucidchart"), ("application_criticality",)),
     (("ServiceNow", "Collibra", "Lucidchart"), ("data_sensitivity",)),
-    (("ServiceNow", "Azure", "GCP", "AWS"), ("location",)),
+    (("ServiceNow", "Azure", "GCP", "AWS", "OCI"), ("location",)),
     (("ArchitectureAsCode", "Lucidchart"), ("c4_level",)),
     ((*_ARCHITECTURE, *_SERVICENOW), ("technologies",)),
     (
@@ -570,7 +570,10 @@ _ATTRIBUTE_SOURCES: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...]], ...] = (
     ),
     (_TAGGED, ("dog_tag_apm", "dog_tag_trmp")),
     (_TAG_JUDGED, ("dog_tag_status",)),
-    (("ServiceNow", "ArchitectureAsCode", "Azure", "AWS", "GCP"), ("ai_governance_posture",)),
+    (
+        ("ServiceNow", "ArchitectureAsCode", "Azure", "AWS", "GCP", "OCI"),
+        ("ai_governance_posture",),
+    ),
     (ALL_SOURCES, ("data_quality_score", "data_quality_status", "missing_required_fields")),
     # Hardware and Software Asset Management and Vulnerability Response (ADR 0032).
     # Each is required only with the product that needs it switched on.

@@ -4197,7 +4197,7 @@ class ReadModelCases(PublishedCases):
             [
                 ("production", "", "report", "Missing One", "missing", "true", ()),
                 ("production", "", "report", "Runtime Drift", "present", "true", ("UC-06",)),
-                ("uat", "oci", "workspace", "OCI", "not_configured", "true", ("UC-06",)),
+                ("uat", "oci", "workspace", "OCI", "not_configured", "true", ("UC-06", "UC-13")),
             ],
         )
         moves = self.read(

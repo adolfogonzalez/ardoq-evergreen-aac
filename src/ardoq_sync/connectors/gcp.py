@@ -15,6 +15,12 @@ from ardoq_sync.connectors import (
 )
 from ardoq_sync.connectors.base import SourceConnector
 from ardoq_sync.connectors.estate_reads import CloudEstateReads
+from ardoq_sync.connectors.gcp_connections import (
+    INSTANCE_TYPE,
+    GcpConnectionReader,
+    instance_path,
+    interfaces_of,
+)
 from ardoq_sync.connectors.managed_clusters import (
     CONTROL_PLANE_FIELD,
     GCP_CLUSTER_TYPE,
@@ -22,6 +28,7 @@ from ardoq_sync.connectors.managed_clusters import (
     links_on,
 )
 from ardoq_sync.connectors.network_exposure_sources import GCP_FIELDS, gcp_key, gcp_leaves
+from ardoq_sync.data_flows.log_names import PROJECT_ID
 from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD, stated_hosts, states_hosts
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.messaging.rules import default_rules as messaging_rules
@@ -86,6 +93,9 @@ RUNS_AS_RECORD = "runsAs"
 # (ADR 0062).
 MESSAGING_RECORD = "messaging"
 PROJECT_FIELD = "project"
+# The key a fetched instance keeps the number of its network interfaces under
+# (ADR 0087).
+INTERFACES_RECORD = "networkInterfaceAddresses"
 ASSET_ID_HASH_LENGTH = 12
 
 DEPTH_PROJECT = 0
@@ -110,6 +120,9 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         super().__init__(source_name="GCP", flags=flags, settings=settings)
         self.client = client
         self.project_id = project_id
+        # What asks the flow logs for connections, built only with its flag on and
+        # a dataset named (ADR 0087).
+        self.connection_reader: Optional[GcpConnectionReader] = None
 
     def close(self) -> None:
         transport = getattr(self.client, "transport", None)
@@ -120,6 +133,8 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                 close_transport()
             elif callable(close_client):
                 close_client()
+            if self.connection_reader is not None:
+                self.connection_reader.close()
         finally:
             super().close()
 
@@ -155,7 +170,35 @@ class GCPConnector(CloudEstateReads, FindingsReader):
         if findings_on(flags):
             # The same service account, asked for a token of its own (ADR 0048).
             connector.security_findings_client = credentials
+        if connector.connections_on():
+            if active.gcp_flow_log_datasets and PROJECT_ID.fullmatch(project_id):
+                connector.connection_reader = GcpConnectionReader.create(
+                    project_id,
+                    credentials,
+                    active.gcp_flow_log_datasets,
+                    active.cloud_connections_window_hours,
+                )
+            else:
+                connector._log.warning(
+                    "Observed connections are on and no dataset of flow logs is named, or the "
+                    "project has an ID of the old form: none is read for Google Cloud."
+                )
         return connector
+
+    def _stamp_connections(
+        self,
+        instances: Mapping[str, ResourceNode],
+        interfaces: Mapping[str, Sequence[Sequence[str]]],
+    ) -> None:
+        """Gives each Compute Engine instance what the flow logs show it called
+        (ADR 0087). ``interfaces`` holds the addresses of each one's."""
+        if self.connection_reader is None:
+            return
+        fields = self.connection_reader.fields(
+            {path: node.id for path, node in instances.items()}, interfaces
+        )
+        for node in instances.values():
+            node.extra_fields.update(fields.get(node.id, {}))
 
     def resource_manager_tags_on(self) -> bool:
         """Whether this run reads each resource's Resource Manager tags (ADR 0038)."""
@@ -286,6 +329,18 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                         resource.asset_type,
                         self._document_fields(resource, (), _fields),
                         resource.name,
+                    )
+                if (
+                    self.connection_reader is not None
+                    and str(resource.asset_type).lower() == INSTANCE_TYPE
+                ):
+                    # From the document the page already holds: no request (ADR 0087).
+                    result.update(
+                        self._document_fields(
+                            resource,
+                            (),
+                            lambda document, _: {INTERFACES_RECORD: interfaces_of(document)},
+                        )
                     )
                 if network:
                     # From the document the page already holds: no request (ADR 0060).
@@ -419,6 +474,8 @@ class GCPConnector(CloudEstateReads, FindingsReader):
             )
         ]
         seen_locations: Dict[str, str] = {}
+        instances: Dict[str, ResourceNode] = {}
+        interfaces: Dict[str, List[List[str]]] = {}
         skipped = 0
 
         for asset in data:
@@ -473,8 +530,14 @@ class GCPConnector(CloudEstateReads, FindingsReader):
                 )
             )
 
+            path = instance_path(asset_name)
+            if path and nodes[-1].resource_type.lower() == INSTANCE_TYPE:
+                instances[path] = nodes[-1]
+                interfaces[path] = asset.get(INTERFACES_RECORD) or []
+
         if skipped:
             self._log.warning("Skipped %d GCP assets without a name.", skipped)
+        self._stamp_connections(instances, interfaces)
         if exposure.on:
             reached = exposure.finish(nodes, project_id, self.source_name)
             self._log.info("The internet reaches %d GCP resources.", reached)

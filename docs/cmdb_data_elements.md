@@ -61,7 +61,7 @@ The map describes 85 data elements: 41 at home in the CMDB, 27 that only a conne
 | Software licences | CMDB | `alm_license.asset_tag`, `alm_license.license_metric`, `alm_license.cost`, `alm_license.purchase_date`, `alm_license.rights`, `samp_product_result.true_up_cost`, `samp_sw_reclamation_candidate.potential_savings`, `samp_sw_subscription.sys_id` | - | - |
 | Open vulnerabilities | CMDB | `sn_vul_vulnerable_item.cmdb_ci`, `sn_vul_vulnerable_item.risk_score`, `sn_vul_vulnerable_item.state`, `sn_vul_vulnerable_item.ttr_status` | - | - |
 | Where it is active | CMDB | `cmdb_ci.operational_status`, `cmdb_ci.location`, `cmdb_ci_rack.name` | - | AWS, Azure, GCP, OCI, VMware, Kubernetes, IBM_ACE, Ansible |
-| AI governance | CMDB | `alm_ai_system_digital_asset.sys_id` | - | AWS, Azure, GCP, ArchitectureAsCode |
+| AI governance | CMDB | `alm_ai_system_digital_asset.sys_id` | - | AWS, Azure, GCP, OCI, ArchitectureAsCode |
 | Technology classification | CMDB | `cmdb_software_product_model.name`, `cmdb_software_product_model.product` | - | ArchitectureAsCode, ProductReference |
 | Architecture model | Connector only | - | - | ArchitectureAsCode |
 | Risk register | Connector only | - | - | ArchitectureAsCode |

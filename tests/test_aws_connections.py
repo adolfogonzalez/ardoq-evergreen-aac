@@ -21,7 +21,7 @@ from ardoq_sync.connectors.aws_connections import (
     REQUIRED_ACTIONS,
     FlowLogReader,
 )
-from ardoq_sync.data_flows import observed
+from ardoq_sync.data_flows import interface_logs, observed, port_rule
 from ardoq_sync.data_flows.observed import CONNECTIONS_FIELD, STATUS_FIELD, WINDOW_FIELD
 
 GROUP = "/vpc/flow-logs"
@@ -142,7 +142,7 @@ class TestWhichEndCalled(ReaderCase):
             for told in ((flow,), (flow.reply,), (flow, flow.reply)):
                 with self.subTest(name, told=told):
                     fields = self.seen(*told)
-                    self.assert_state(fields["aws-web"], aws_connections.REASON_UNDECIDED)
+                    self.assert_state(fields["aws-web"], interface_logs.REASON_UNDECIDED)
                     self.assertNotIn(CONNECTIONS_FIELD, fields["aws-web"])
                     self.assertNotIn(PARTNER, said(self.logs.groups[GROUP]))
 
@@ -167,7 +167,7 @@ class TestWhichEndCalled(ReaderCase):
         told = totals(inbound, inbound.reply, high, high.reply, plain, plain.reply)
         self.assertNotIn(PERSON, said(told))
         fields = self.read({GROUP: told})
-        self.assert_state(fields["aws-data"], aws_connections.REASON_UNDECIDED)
+        self.assert_state(fields["aws-data"], interface_logs.REASON_UNDECIDED)
         self.assertNotIn(CONNECTIONS_FIELD, fields["aws-data"])
 
     def test_the_answers_of_a_service_above_the_callers_ports_are_no_calls(self) -> None:
@@ -176,14 +176,14 @@ class TestWhichEndCalled(ReaderCase):
         fields = self.seen(
             *checks, *(check.reply for check in checks), called("eni-data", DATA, WEB, 443)
         )
-        self.assert_state(fields["aws-data"], aws_connections.REASON_UNDECIDED)
+        self.assert_state(fields["aws-data"], interface_logs.REASON_UNDECIDED)
         (connection,) = fields["aws-data"][CONNECTIONS_FIELD]
         self.assertEqual(connection["destination_address"], WEB)
 
     def test_a_service_s_answers_are_undecided_without_what_they_answer(self) -> None:
         answers = [called("eni-data", DATA, BALANCER, port, 49153) for port in (2001, 20345)]
         fields = self.seen(*answers)
-        self.assert_state(fields["aws-data"], aws_connections.REASON_UNDECIDED)
+        self.assert_state(fields["aws-data"], interface_logs.REASON_UNDECIDED)
         self.assertNotIn(CONNECTIONS_FIELD, fields["aws-data"])
 
     def test_a_port_among_many_towards_two_services_is_no_service_s(self) -> None:
@@ -198,7 +198,7 @@ class TestWhichEndCalled(ReaderCase):
         fixed = [called(port=port, by=33000) for port in (22, 23)]
         both = [called(port=443, by=33000), called(port=443, by=60000)]
         web = self.seen(*fixed, *both)["aws-web"]
-        self.assert_state(web, aws_connections.REASON_UNDECIDED)
+        self.assert_state(web, interface_logs.REASON_UNDECIDED)
         (connection,) = web[CONNECTIONS_FIELD]
         self.assertEqual(connection["destination_ports"], "443")
 
@@ -211,10 +211,10 @@ class TestWhichEndCalled(ReaderCase):
             ]
 
         most = 20
-        self.assertEqual(aws_connections.MAX_PORTS_OF_A_PAIR, most)
+        self.assertEqual(port_rule.MAX_PORTS_OF_A_PAIR, most)
         own = called("eni-data", DATA, WEB, 443)
         data = self.seen(own, *answers(most + 1))["aws-data"]
-        self.assert_state(data, aws_connections.REASON_UNDECIDED)
+        self.assert_state(data, interface_logs.REASON_UNDECIDED)
         self.assertEqual([c["destination_address"] for c in data[CONNECTIONS_FIELD]], [WEB])
         # An application may call as many services of one address as the bound.
         few = self.seen(*answers(most))["aws-data"]
@@ -241,7 +241,7 @@ class TestWhichEndCalled(ReaderCase):
         database = called("eni-data", DATA, WEB, 5432)
         own = [database, database.reply]
         time = Flow("eni-data", DATA, WEB, 123, 123, protocol=17)
-        undecided = (aws_connections.REASON_UNDECIDED,)
+        undecided = (interface_logs.REASON_UNDECIDED,)
         for name, flows, reasons, connections in (
             ("a balancer in front of 443", [*served(443, low, high), *own], (), 1),
             ("a balancer in front of 8080", [*served(8080, low, high), *own], undecided, 1),
@@ -261,7 +261,7 @@ class TestWhichEndCalled(ReaderCase):
         poll = Flow("eni-web", WEB, DATA, 40000, 161, protocol=17)
         trap = Flow("eni-data", DATA, WEB, 161, 10162, protocol=17)
         for polls, reasons, connections in (
-            ((), (aws_connections.REASON_UNDECIDED,), 0),
+            ((), (interface_logs.REASON_UNDECIDED,), 0),
             ((poll, poll.reply), (), 1),
         ):
             with self.subTest(polled=bool(polls)):
@@ -301,7 +301,7 @@ class TestWhichEndCalled(ReaderCase):
         ):
             with self.subTest(stray=stray):
                 fields = self.seen(call, call.reply, stray)
-                self.assert_state(fields["aws-web"], aws_connections.REASON_UNDECIDED)
+                self.assert_state(fields["aws-web"], interface_logs.REASON_UNDECIDED)
 
     def test_a_number_is_read_however_the_service_writes_it(self) -> None:
         call = called(port=443)
@@ -385,21 +385,21 @@ class TestWhoseTrafficIsLogged(ReaderCase):
         ):
             with self.subTest(quiet=quiet):
                 fields = self.read({GROUP: totals(quiet)}, hours=240)
-                self.assert_state(fields["aws-web"], aws_connections.REASON_NO_ACCEPTED)
+                self.assert_state(fields["aws-web"], interface_logs.REASON_NO_ACCEPTED)
                 self.assertEqual(fields["aws-web"][WINDOW_FIELD], 1)
                 self.assertEqual(fields["aws-data"][STATUS_FIELD], "Not reported")
         self.assert_state(
             self.seen(quiet, Flow("eni-web", status="SKIPDATA"))["aws-web"],
-            aws_connections.REASON_NO_ACCEPTED,
-            aws_connections.REASON_SKIPPED,
+            interface_logs.REASON_NO_ACCEPTED,
+            interface_logs.REASON_SKIPPED,
         )
 
     def test_any_accepted_traffic_shows_an_instance(self) -> None:
         inbound = called(source=DATA, target=WEB, port=80)
         for flow, reasons in (
             (inbound, ()),
-            (inbound.reply, (aws_connections.REASON_UNDECIDED,)),
-            (called(port=50051), (aws_connections.REASON_UNDECIDED,)),
+            (inbound.reply, (interface_logs.REASON_UNDECIDED,)),
+            (called(port=50051), (interface_logs.REASON_UNDECIDED,)),
         ):
             with self.subTest(flow=flow):
                 self.assert_state(self.seen(flow)["aws-web"], *reasons)
@@ -416,17 +416,17 @@ class TestWhoseTrafficIsLogged(ReaderCase):
 
     def test_records_the_flow_log_skipped_are_said(self) -> None:
         fields = self.seen(called(), Flow("eni-web", status="SKIPDATA"))
-        self.assert_state(fields["aws-web"], aws_connections.REASON_SKIPPED)
+        self.assert_state(fields["aws-web"], interface_logs.REASON_SKIPPED)
         self.assertEqual(len(fields["aws-web"][CONNECTIONS_FIELD]), 1)
 
     def test_an_instance_with_an_interface_that_is_not_logged_is_shown_in_part(self) -> None:
         second = interface("eni-web-2", "vpc-1", ["10.0.0.7"], "i-web", device=1)
         fields = self.seen(called(), more=[second])
-        self.assert_state(fields["aws-web"], aws_connections.REASON_NOT_LOGGED)
+        self.assert_state(fields["aws-web"], interface_logs.REASON_NOT_LOGGED)
         both = self.seen(called(), called("eni-web-2", "10.0.0.7"), more=[second])
         self.assert_state(both["aws-web"])
         idle = self.seen(called(), Flow("eni-web-2", status="NODATA"), more=[second])
-        self.assert_state(idle["aws-web"], aws_connections.REASON_NO_ACCEPTED)
+        self.assert_state(idle["aws-web"], interface_logs.REASON_NO_ACCEPTED)
         self.assertEqual(len(idle["aws-web"][CONNECTIONS_FIELD]), 1)
         # A log that was not read may hold it: only that is known.
         unread = self.read(
@@ -440,10 +440,10 @@ class TestWhoseTrafficIsLogged(ReaderCase):
 
     def test_a_call_from_an_address_the_totals_do_not_give_is_said(self) -> None:
         for source, target, reason in (
-            (WEB_V6, FAR_V6, aws_connections.REASON_IPV6),
-            ("198.18.0.4", DATA, aws_connections.REASON_PUBLIC_RANGE),
-            ("10.9.9.9", DATA, aws_connections.REASON_OTHER_ADDRESS),
-            ("10.9.9.9", "10.9.9.8", aws_connections.REASON_OTHER_ADDRESS),
+            (WEB_V6, FAR_V6, interface_logs.REASON_IPV6),
+            ("198.18.0.4", DATA, interface_logs.REASON_PUBLIC_RANGE),
+            ("10.9.9.9", DATA, interface_logs.REASON_OTHER_ADDRESS),
+            ("10.9.9.9", "10.9.9.8", interface_logs.REASON_OTHER_ADDRESS),
         ):
             with self.subTest(source=source):
                 fields = self.seen(called(source=source, target=target, port=443))
@@ -492,7 +492,7 @@ class TestWhoseTrafficIsLogged(ReaderCase):
         fields = self.read({"closed": SdkError("AccessDeniedException"), GROUP: refused})
         self.assert_state(
             fields["aws-web"],
-            aws_connections.REASON_NO_ACCEPTED,
+            interface_logs.REASON_NO_ACCEPTED,
             "permission to query a log group is refused",
         )
 
@@ -543,7 +543,7 @@ class TestTheTie(ReaderCase):
             with self.subTest(device=device):
                 far = self.read({GROUP: totals(call)}, ([*INTERFACES[:4], moved],))["aws-far"]
                 self.assertEqual(CONNECTIONS_FIELD in far, own)
-                self.assert_state(far, *([] if own else [aws_connections.REASON_ATTACHED]))
+                self.assert_state(far, *([] if own else [interface_logs.REASON_ATTACHED]))
 
     def test_an_instance_that_calls_itself_called_nothing(self) -> None:
         for target in (WEB, SPARE):
@@ -839,7 +839,7 @@ class TestTheRequests(ReaderCase):
             bare,
         )
         self.assertEqual(
-            bare, ("eni-1", aws_connections.Interface("vpc-1", nothing, nothing, "", False))
+            bare, ("eni-1", interface_logs.Interface("vpc-1", nothing, nothing, "", False))
         )
 
 

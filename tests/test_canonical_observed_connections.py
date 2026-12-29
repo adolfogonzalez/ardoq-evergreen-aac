@@ -267,13 +267,13 @@ class TestWhatIsComparedAndCovered(unittest.TestCase):
                 self.assertEqual((row["machines"], row["machines_reported"]), counts)
                 self.assertEqual(row["observed_window_days"], window)
 
-    def test_what_is_shipped_reads_the_shared_fields_of_both_clouds(self) -> None:
+    def test_what_is_shipped_reads_the_shared_fields_of_every_cloud(self) -> None:
         read = {
             source.source
             for source in flow_rules.load_rules().observing_sources
             if source.state_field == observed.STATUS_FIELD
         }
-        self.assertEqual(read, {"AWS", "Azure"})
+        self.assertEqual(read, {"AWS", "Azure", "GCP", "OCI"})
 
 
 if __name__ == "__main__":

@@ -17,6 +17,10 @@ gave them before the model existed: this module, which uses nothing the model
 added, was run against that code with ``TREE_STAGE_RECORD`` naming the file to
 write. Record it again only for a change that is meant to alter what one of
 these runs does, and say so with the change.
+
+Recorded again for ADR 0087, which asks OCI Resource Search once more for the
+settings of the buckets a tenancy holds: what the search was asked differs in
+the two OCI runs that hold a bucket, and nothing else of any run does.
 """
 
 import hashlib

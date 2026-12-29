@@ -1,6 +1,6 @@
 import hashlib
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Set
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
 
 from ardoq_sync.config import Config
 from ardoq_sync.connectors import (
@@ -8,6 +8,7 @@ from ardoq_sync.connectors import (
     cloud_network,
     cloud_network_oci_api,
     network_exposure,
+    oci_details,
     oci_tags,
 )
 from ardoq_sync.connectors.base import SourceConnector
@@ -17,6 +18,12 @@ from ardoq_sync.connectors.cloud_network_oci import (
     oci_network_leaves,
 )
 from ardoq_sync.connectors.estate_reads import CloudEstateReads
+from ardoq_sync.connectors.managed_clusters import (
+    CONTROL_PLANE_FIELD,
+    SYSTEM_TAGS_FIELD,
+    links_on,
+    oci_cluster_tag,
+)
 from ardoq_sync.connectors.network_exposure_sources import (
     OCI_DETAIL_TYPES,
     OCI_NETWORK_SECURITY_GROUP,
@@ -25,6 +32,13 @@ from ardoq_sync.connectors.network_exposure_sources import (
     oci_owner,
     oci_owners,
 )
+from ardoq_sync.connectors.oci_connections import (
+    ANSWER_SECONDS,
+    CONNECT_SECONDS,
+    INSTANCE_TYPE,
+    OciFlowLogReader,
+)
+from ardoq_sync.data_flows.stated_hosts import STATED_HOSTS_FIELD
 from ardoq_sync.engine_settings import EngineSettings
 from ardoq_sync.messaging.oci_reader import MESSAGING_RECORD, POOL_TYPE, OciMessagingReader
 from ardoq_sync.messaging.rules import default_rules as messaging_rules
@@ -44,6 +58,8 @@ StructuredSearchDetails = optional("oci.resource_search.models", "StructuredSear
 OciSigner = optional("oci.signer", "Signer")
 
 RESOURCE_SEARCH_QUERY = "query all resources"
+# Resource Search goes on listing a resource after it is gone (ADR 0087).
+GONE_STATES = frozenset({"terminated", "deleted"})
 TENANCY_LABEL_CHARS = 8
 RESOURCE_ID_SUFFIX_CHARS = 12
 
@@ -80,13 +96,28 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         # The Networking and DNS clients that complete what the search leaves
         # out of the network, built only with the model's flag on (ADR 0060).
         self.network_clients: Dict[str, Any] = {}
+        # The Database API, for what the search says nothing of (ADR 0087).
+        self.database_client: Any = None
+        # The Container Engine API, for the address of a Kubernetes cluster, made
+        # while clusters are linked to the cloud (ADR 0052).
+        self.cluster_client: Any = None
+        # What asks the flow logs for connections, built only with its flag on and
+        # a log named (ADR 0087).
+        self.flow_log_reader: Optional[OciFlowLogReader] = None
         # The Streaming administration API, made while the messaging internals
         # are on (ADR 0062).
         self.messaging_client: Any = None
 
     def close(self) -> None:
         try:
-            for client in (self.client, *self.network_clients.values(), self.messaging_client):
+            for client in (
+                self.client,
+                *self.network_clients.values(),
+                self.messaging_client,
+                self.database_client,
+                self.cluster_client,
+                *(self.flow_log_reader.clients if self.flow_log_reader is not None else ()),
+            ):
                 base_client = getattr(client, "base_client", None)
                 oci_session = getattr(base_client, "session", None)
                 close_session = getattr(oci_session, "close", None)
@@ -140,6 +171,12 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         connector = cls(
             client, tenancy, flags=flags, region=oci_config["region"] or None, settings=settings
         )
+        database = getattr(getattr(oci, "database", None), "DatabaseClient", None)
+        if callable(database):
+            connector.database_client = database(config=oci_config, signer=signer)
+        engine = getattr(getattr(oci, "container_engine", None), "ContainerEngineClient", None)
+        if links_on(flags) and callable(engine):
+            connector.cluster_client = engine(config=oci_config, signer=signer)
         cloud_guard = getattr(oci, "cloud_guard", None)
         if findings_on(flags) and cloud_guard is not None:
             # Cloud Guard, signed as the resource search is (ADR 0048).
@@ -157,6 +194,8 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                 maker = getattr(getattr(oci, module, None), name, None)
                 if callable(maker):
                     connector.network_clients[service] = maker(config=oci_config, signer=signer)
+        if connector.connections_on():
+            connector.flow_log_reader = connector._connection_reader(oci_config, signer, active)
         streaming = getattr(oci, "streaming", None)
         if connector.messaging_on() and streaming is not None:
             # Streams and stream pools, signed as the resource search is (ADR 0062).
@@ -164,6 +203,48 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                 config=oci_config, signer=signer
             )
         return connector
+
+    def _connection_reader(
+        self, config: Dict[str, Any], signer: Any, settings: EngineSettings
+    ) -> Optional[OciFlowLogReader]:
+        """What reads the flow logs named, signed as the resource search is."""
+        search = getattr(oci, "loggingsearch", None)
+        if not settings.oci_flow_logs or search is None:
+            self._log.warning(
+                "Observed connections are on and no flow log is named, or the OCI SDK cannot "
+                "search one: none is read for OCI."
+            )
+            return None
+        asked = {
+            "config": config,
+            "signer": signer,
+            "timeout": (CONNECT_SECONDS, ANSWER_SECONDS),
+        }
+        return OciFlowLogReader(
+            search.LogSearchClient(**asked),
+            oci.core.ComputeClient(**asked),
+            oci.core.VirtualNetworkClient(**asked),
+            settings.oci_flow_logs,
+            settings.cloud_connections_window_hours,
+            search.models.SearchLogsDetails,
+        )
+
+    def _stamp_connections(
+        self, nodes: List[ResourceNode], places: Mapping[str, Sequence[str]]
+    ) -> None:
+        """Gives each compute instance what the flow logs show it called (ADR 0087)."""
+        if self.flow_log_reader is None:
+            return
+        instances = {
+            str(node.extra_fields["oci_id"]): node
+            for node in nodes
+            if node.depth == DEPTH_RESOURCE and node.resource_type.lower() == INSTANCE_TYPE
+        }
+        fields = self.flow_log_reader.fields(
+            {ocid: node.id for ocid, node in instances.items()}, places
+        )
+        for node in instances.values():
+            node.extra_fields.update(fields.get(node.id, {}))
 
     def get_ardoq_workspace_id(self) -> str:
         # Never empty: create() builds no connector without it.
@@ -190,6 +271,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             )
             page: Optional[str] = None
             placement = self.placement_on()
+            clusters = links_on(self._flags)
             for _ in range(MAX_PAGES):
                 # The SDK's list pagination: pass the previous response's next_page.
                 response = (
@@ -219,8 +301,14 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                             if placement
                             else {}
                         ),
+                        **(
+                            {SYSTEM_TAGS_FIELD: oci_cluster_tag(getattr(item, "system_tags", None))}
+                            if clusters
+                            else {}
+                        ),
                     }
                     for item in items
+                    if not _gone(item)
                 )
                 page = response.next_page if getattr(response, "has_next_page", False) else None
                 if not page:
@@ -235,6 +323,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             self._log.error("OCI Resource Search failed: %s", sanitize_for_log(e))
             raise APIError(f"OCI Fetch Failed: {sanitize_for_log(e)}") from e
 
+        self._add_details(results)
         if self.exposure_on():
             self._add_exposure(results)
         if self.network_on():
@@ -243,6 +332,15 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             self._add_messaging(results)
         self._log.info("Fetched %d OCI resources.", len(results))
         return results
+
+    def _add_details(self, results: List[Dict[str, Any]]) -> None:
+        """Adds to each record what OCI states of its resilience and its host
+        name, for the types that state one (ADR 0087)."""
+        found = oci_details.OciDetails(
+            self._additional_fields, self.database_client, self.cluster_client, self._log
+        ).read(_compartments(results))
+        for record in results:
+            record.update(found.get(str(record.get("identifier")), {}))
 
     def _add_messaging(self, results: List[Dict[str, Any]]) -> None:
         """Says on each stream what the Streaming service says of it, and adds
@@ -291,13 +389,8 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                     MAX_PAGES,
                 )
                 self._network_cut.append(kind)
-        compartments: Dict[str, List[str]] = {}
-        for record in results:
-            compartment = record.get("compartment_id")
-            if isinstance(compartment, str) and compartment:
-                compartments.setdefault(_kind(record), []).append(compartment)
         reader = cloud_network_oci_api.NetworkingReader(self.network_clients, self._log)
-        completed, gaps = reader.read(compartments)
+        completed, gaps = reader.read(_compartments(results))
         for ocid, stated in completed.items():
             known = details.get(ocid)
             details[ocid] = {**(known if is_json_object(known) else {}), **stated}
@@ -394,6 +487,8 @@ class OCIConnector(CloudEstateReads, FindingsReader):
             )
             items: List[Any] = response.data.items if response.data else []
             for item in items:
+                if _gone(item):
+                    continue
                 found[str(item.identifier)] = getattr(item, "additional_details", None)
             page = response.next_page if getattr(response, "has_next_page", False) else None
             if not page:
@@ -483,9 +578,20 @@ class OCIConnector(CloudEstateReads, FindingsReader):
                 extra["tags"] = oci_tags.without_owner(extra["tags"])
             if self.region:
                 extra["region"] = self.region
+            for name in (
+                oci_details.RESILIENCY_FIELD,
+                STATED_HOSTS_FIELD,
+                CONTROL_PLANE_FIELD,
+                SYSTEM_TAGS_FIELD,
+            ):
+                if resource.get(name):
+                    extra[name] = resource[name]
             stamp_dog_tag_fields(extra, *oci_tags.dog_tag_sources(extra["tags"], defined))
             if placement:
                 extra.update(active_placement.oci(resource, self.region))
+                if self.region:
+                    # The region reaches the field a location does, as an AWS one does.
+                    extra["location"] = self.region
             if messaging is not None:
                 # What the resource is, and what the Streaming service said of
                 # it; the search says nothing of its internals (ADR 0062).
@@ -519,6 +625,7 @@ class OCIConnector(CloudEstateReads, FindingsReader):
 
         if skipped:
             self._log.warning("Skipped %d OCI resources without an identifier.", skipped)
+        self._stamp_connections(nodes, _compartments(data))
         if exposure.on:
             reached = exposure.finish(nodes, tenancy, self.source_name)
             self._log.info("The internet reaches %d OCI resources.", reached)
@@ -543,5 +650,21 @@ class OCIConnector(CloudEstateReads, FindingsReader):
         )
 
 
+def _gone(item: object) -> bool:
+    """Whether a search result is of a resource that no longer exists. One
+    being deleted, or whose deletion is scheduled, still does."""
+    return str(getattr(item, "lifecycle_state", None)).lower() in GONE_STATES
+
+
 def _kind(record: Mapping[str, Any]) -> str:
     return str(record.get("resource_type") or "").lower()
+
+
+def _compartments(records: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+    """The compartments that hold a resource of each type."""
+    held: Dict[str, List[str]] = {}
+    for record in records:
+        compartment = record.get("compartment_id")
+        if isinstance(compartment, str) and compartment:
+            held.setdefault(_kind(record), []).append(compartment)
+    return held

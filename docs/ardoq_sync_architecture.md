@@ -433,13 +433,17 @@ one shape: the VMware dependencies from their view, and those of a cloud from
 three fields of the calling record, defined once in `data_flows/observed.py`
 (ADR 0080). Behind `feature.cloud_observed_connections.enabled`
 `connectors/azure_connections.py` fills them from Log Analytics and
-`connectors/aws_connections.py` from VPC flow logs in CloudWatch Logs, each by
-a query that totals by pair; no line of a log reaches the engine. A workload is
+`connectors/aws_connections.py` from VPC flow logs in CloudWatch Logs,
+`connectors/gcp_connections.py` from VPC Flow Logs through BigQuery and
+`connectors/oci_connections.py` from VCN flow logs through Logging Search (ADR
+0087), each by a query that totals by pair; no line of a log reaches the engine. A workload is
 shown by its own traffic, never by being called, and what a log does not
 settle is left out and said in its state. A source is
 read from the fields because its `stateField` in the rules is theirs, so
 another cloud needs a reader and its name in the rules and changes no view.
-The connectors of Azure, AWS and Google Cloud keep the host names a provider
+The flow log readers share two rules: `data_flows/port_rule.py` says which end
+called, and `data_flows/interface_logs.py` which instance held an address.
+The connectors of Azure, AWS, Google Cloud and OCI keep the host names a provider
 states of a resource, by the properties `data_flows/stated_hosts.json` lists,
 and a called name leads to the one record that states it (ADR 0083). The
 connections a CALM file declares and none of its flows crosses are a field of

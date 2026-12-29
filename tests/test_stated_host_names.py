@@ -20,6 +20,7 @@ from ardoq_sync.connectors.azure import (
     _pruned,  # pyright: ignore[reportPrivateUsage]
 )
 from ardoq_sync.connectors.gcp import GCPConnector
+from ardoq_sync.connectors.oci import OCIConnector
 from ardoq_sync.data_flows import stated_hosts as hosts
 from ardoq_sync.data_flows.observed import Destination, ObservedReading
 from ardoq_sync.data_flows.rules import OBSERVED_CONNECTION
@@ -42,7 +43,7 @@ POSTGRES = "Microsoft.DBforPostgreSQL/flexibleServers"
 
 class TestTheList(unittest.TestCase):
     def test_every_source_is_one_the_model_reads(self) -> None:
-        self.assertEqual(hosts.stating_sources(), ("AWS", "Azure", "GCP"))
+        self.assertEqual(hosts.stating_sources(), ("AWS", "Azure", "GCP", "OCI"))
         self.assertLessEqual(set(hosts.stating_sources()), set(SOURCE_TABLE_TOKENS))
 
     def test_the_file_is_held_to_its_form(self) -> None:
@@ -257,6 +258,21 @@ class TestWhatTheSourcesKeep(unittest.TestCase):
         nodes = connector.resource_tree_from(connector.fetch_data())
         held = {n.name: n.extra_fields.get(STATED_HOSTS_FIELD) for n in by_depth(nodes, 2)}
         self.assertEqual(held, {"orders": ["o.x.sql.goog"], "bare": None, "none": None})
+
+    def test_oci_keeps_the_name_the_database_service_states(self) -> None:
+        nodes = OCIConnector(MagicMock(), "ocid1.tenancy.oc1..t").resource_tree_from(
+            [
+                {
+                    "identifier": f"ocid1.autonomousdatabase.oc1.iad.{name}",
+                    "resource_type": "AutonomousDatabase",
+                    "display_name": name,
+                    **stated,
+                }
+                for name, stated in (("orders", {STATED_HOSTS_FIELD: ["o.x.oc.com"]}), ("bare", {}))
+            ]
+        )
+        held = {n.name: n.extra_fields.get(STATED_HOSTS_FIELD) for n in by_depth(nodes, 2)}
+        self.assertEqual(held, {"orders": ["o.x.oc.com"], "bare": None})
 
 
 def server(record: str, key: Optional[str], *names: str, source: str = "Azure") -> ResourceNode:

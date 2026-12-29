@@ -89,7 +89,12 @@ LABEL_BUILT_FROM = "built from"
 LABEL_THREAT_MODELLED = "threat modelled in"
 
 # The provider token resiliency_evidence.observe reads, by source.
-_RESILIENCY_PROVIDERS: Mapping[str, str] = {"AWS": "aws", "Azure": "azure", "GCP": "gcp"}
+_RESILIENCY_PROVIDERS: Mapping[str, str] = {
+    "AWS": "aws",
+    "Azure": "azure",
+    "GCP": "gcp",
+    "OCI": "oci",
+}
 
 _ALIAS_UNSAFE = re.compile(r"[^A-Za-z0-9_]")
 

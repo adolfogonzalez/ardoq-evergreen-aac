@@ -10,9 +10,9 @@ links read them the same way for every provider.
 The names are each provider's own: ``Endpoint`` of ``AWS::EKS::Cluster`` (Cloud
 Control), ``properties.fqdn``, ``properties.privateFQDN`` and
 ``properties.nodeResourceGroup`` of a managed cluster in Azure Resource Graph
-(``fqdn`` and ``nodeResourceGroup`` as read live), and the endpoint fields of
-Google's ``Cluster`` resource as Cloud Asset Inventory carries it (from the
-documentation; not read live).
+(``fqdn`` and ``nodeResourceGroup`` as read live), the endpoint fields of
+Google's ``Cluster`` resource as Cloud Asset Inventory carries it, and
+``endpoints`` of a cluster in Oracle's Container Engine API (as read live).
 """
 
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
@@ -24,10 +24,19 @@ from ardoq_sync.utils.json_types import is_json_array, is_json_object, is_mappin
 CONTROL_PLANE_FIELD = "control_plane"
 ENDPOINTS_KEY = "endpoints"
 NODE_GROUP_KEY = "node_resource_group"
+# The cluster's own name, where its ID is no name (OCI).
+NAME_KEY = "name"
 
 AWS_CLUSTER_TYPE = "AWS::EKS::Cluster"
 AZURE_CLUSTER_TYPE = "microsoft.containerservice/managedclusters"
 GCP_CLUSTER_TYPE = "container.googleapis.com/Cluster"
+
+OCI_CLUSTER_TYPE = "clusterscluster"
+
+# Where Oracle Cloud says which cluster an instance is a node of (ADR 0087): a
+# system tag, which no user can set. The field and the key it is kept under.
+SYSTEM_TAGS_FIELD = "system_tags"
+OCI_CLUSTER_TAG = "orcl-containerengine.Cluster"
 
 MAX_ENDPOINTS = 8
 MAX_ADDRESS = 512
@@ -46,6 +55,15 @@ GCP_ENDPOINT_PATHS: Tuple[Tuple[str, ...], ...] = (
     ("controlPlaneEndpointsConfig", "dnsEndpointConfig", "endpoint"),
     ("controlPlaneEndpointsConfig", "ipEndpointsConfig", "publicEndpoint"),
     ("controlPlaneEndpointsConfig", "ipEndpointsConfig", "privateEndpoint"),
+)
+
+# The addresses of a cluster, by the attribute of Oracle's SDK that holds each.
+OCI_ENDPOINT_ATTRIBUTES = (
+    "kubernetes",
+    "public_endpoint",
+    "private_endpoint",
+    "vcn_hostname_endpoint",
+    "ipv6_endpoint",
 )
 
 
@@ -121,6 +139,21 @@ def gcp_control_plane(document: Mapping[str, Any]) -> Dict[str, Any]:
     return control_plane([_at(document, path) for path in GCP_ENDPOINT_PATHS])
 
 
+def oci_control_plane(cluster: object) -> Dict[str, Any]:
+    """A listed cluster of Oracle's SDK: its addresses and its name."""
+    endpoints = getattr(cluster, "endpoints", None)
+    held = control_plane([getattr(endpoints, name, None) for name in OCI_ENDPOINT_ATTRIBUTES])
+    name = getattr(cluster, "name", None)
+    return {**held, NAME_KEY: name} if held and isinstance(name, str) and name else held
+
+
+def oci_cluster_tag(system_tags: object) -> Dict[str, str]:
+    """The system tag that names the cluster an instance is a node of, if it has one."""
+    namespace, _, key = OCI_CLUSTER_TAG.partition(".")
+    held = _at(system_tags, (namespace, key))
+    return {OCI_CLUSTER_TAG: held} if isinstance(held, str) and held else {}
+
+
 def held_endpoints(extra_fields: Mapping[str, Any]) -> Tuple[str, ...]:
     """The addresses a managed cluster's record holds for its control plane."""
     held: object = extra_fields.get(CONTROL_PLANE_FIELD)
@@ -130,8 +163,17 @@ def held_endpoints(extra_fields: Mapping[str, Any]) -> Tuple[str, ...]:
     return tuple(found for found in (address(item) for item in endpoints) if found)
 
 
+def _held_text(extra_fields: Mapping[str, Any], key: str) -> str:
+    held: object = extra_fields.get(CONTROL_PLANE_FIELD)
+    text: object = held.get(key) if is_json_object(held) else None
+    return text.strip() if isinstance(text, str) else ""
+
+
 def held_node_group(extra_fields: Mapping[str, Any]) -> str:
     """The resource group a managed cluster's record says it keeps its nodes in."""
-    held: object = extra_fields.get(CONTROL_PLANE_FIELD)
-    group: object = held.get(NODE_GROUP_KEY) if is_json_object(held) else None
-    return group.strip().lower() if isinstance(group, str) else ""
+    return _held_text(extra_fields, NODE_GROUP_KEY).lower()
+
+
+def held_name(extra_fields: Mapping[str, Any]) -> str:
+    """The name a managed cluster's record holds beside its ID."""
+    return _held_text(extra_fields, NAME_KEY)

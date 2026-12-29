@@ -819,13 +819,21 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     ),
     Evidence(
         "Connections observed in logs already collected",
-        ("test_cloud_connection_sources.py", "test_canonical_observed_connections.py"),
-        "A real VPC flow log: the AWS query was answered over made-up records only. The "
+        (
+            "test_cloud_connection_sources.py",
+            "test_cloud_flow_log_sources.py",
+            "test_canonical_observed_connections.py",
+        ),
+        "A real VPC flow log of AWS: that query was answered over made-up records only. The "
         "Azure telemetry again, since rows of one call in two writings are added up: what "
         "was read is deleted",
         NOT_SENT,
         warehouse=(Record("2026-12-27", "with the data flow views as they show a connection"),),
-        live=(Record("2026-12-27", "The two Azure classes of `tests/test_live_connections.py`"),),
+        live=(
+            Record("2026-12-27", "The two Azure classes of `tests/test_live_connections.py`"),
+            Record("2026-12-28", "The Google Cloud class of `tests/test_live_connections.py`"),
+            Record("2026-12-28", "The Oracle Cloud class of `tests/test_live_connections.py`"),
+        ),
         flags=(flags.FF_FEATURE_CLOUD_OBSERVED_CONNECTIONS,),
         adr="ADR 0080",
     ),

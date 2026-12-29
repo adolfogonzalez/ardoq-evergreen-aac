@@ -237,6 +237,14 @@ class CompletenessTest(unittest.TestCase):
                 self.assertTrue(shown.startswith("Exclude "), shown)
                 self.assertTrue(shown.endswith(" from MFA"), shown)
 
+    def test_a_node_pool_keeps_its_name_and_loses_an_oracle_cloud_identifier(self) -> None:
+        kind = load_classification().attribute_kind("kubernetes_cluster.node_pools")
+        masker = Pseudonymizer(b"k" * 32)
+        self.assertEqual(masker.value(kind, "default-pool, spot"), "default-pool, spot")
+        shown = masker.value(kind, "ocid1.nodepool.oc1.iad.aaaabbbbccccdddd")
+        self.assertTrue(shown.startswith("ocid1.nodepool.oc1.iad."), shown)
+        self.assertNotIn("aaaabbbbccccdddd", shown)
+
     def test_every_word_a_source_writes_for_no_value_is_a_placeholder(self) -> None:
         # Masking keeps them, and never takes one for a name of its tree: the
         # list is the words the code writes, and none it does not.

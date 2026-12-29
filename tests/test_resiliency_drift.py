@@ -22,6 +22,9 @@ from ardoq_sync.architecture.drift import detect_drift, publish_metrics
 from ardoq_sync.architecture.resiliency_evidence import (
     MAX_SELECTED_LIST,
     MAX_SELECTED_STRING,
+    OCI_DEDICATED,
+    OCI_NO_KEY,
+    OCI_WITHIN_ONE_DOMAIN,
     RESILIENCY_SOURCE_FIELDS,
     Observation,
     observe,
@@ -287,7 +290,67 @@ class TestObserve(unittest.TestCase):
         self.assertEqual(self.values("gcp", disk, {}, cmek), {"encryptionAtRest": True})
         self.assertEqual(self.values("gcp", disk, {}, {}), {"encryptionAtRest": None})
 
-    def test_oci_and_unknown_types_have_no_extractor(self):
+    def test_a_key_oci_names_shows_encryption_and_none_shows_nothing(self):
+        key = "ocid1.key.oc1.iad.a"
+        for kind in ("Bucket", "Volume", "BootVolume"):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self.values("oci", kind, {}, {"kmsKeyId": key}), {"encryptionAtRest": True}
+                )
+                for unsaid in ({}, {"kmsKeyId": ""}, {"kmsKeyId": 1}):
+                    (none,) = observe("oci", kind, {}, unsaid).values()
+                    self.assertEqual((none.value, none.reason), (None, OCI_NO_KEY))
+
+    def test_an_oci_mysql_system_with_one_instance_is_not_multi_zone(self):
+        kind = "MysqlDbSystem"
+        one = {
+            "isHighlyAvailable": False,
+            "backupPolicy": {"isEnabled": True, "retentionInDays": 7},
+        }
+        self.assertEqual(
+            self.values("oci", kind, {}, one), {"multiZone": False, "backupRetentionDays": 7}
+        )
+        # Its three instances may stand in one availability domain.
+        three = observe("oci", kind, {}, {"isHighlyAvailable": True})
+        self.assertIsNone(three["multiZone"].value)
+        self.assertEqual(three["multiZone"].reason, OCI_WITHIN_ONE_DOMAIN)
+        self.assertIsNone(three["backupRetentionDays"].value)
+        # A policy that is off keeps the days it would hold a backup for.
+        off = {"backupPolicy": {"isEnabled": False, "retentionInDays": 7}}
+        self.assertEqual(
+            self.values("oci", kind, {}, off), {"multiZone": None, "backupRetentionDays": None}
+        )
+
+    def test_an_oci_autonomous_database_is_read_from_its_own_api(self):
+        kind = "AutonomousDatabase"
+        alone = {
+            "kmsKeyId": "ORACLE_MANAGED_KEY",
+            "backupRetentionPeriodInDays": 60,
+            "isLocalDataGuardEnabled": False,
+            "isRemoteDataGuardEnabled": False,
+        }
+        self.assertEqual(
+            self.values("oci", kind, {}, alone),
+            {"multiZone": False, "encryptionAtRest": True, "backupRetentionDays": 60},
+        )
+        for standby in ("isLocalDataGuardEnabled", "isRemoteDataGuardEnabled"):
+            with self.subTest(standby=standby):
+                found = observe("oci", kind, {}, {**alone, standby: True})["multiZone"]
+                self.assertEqual((found.value, found.reason), (None, OCI_WITHIN_ONE_DOMAIN))
+        # Both fields say nothing of a database on infrastructure of its own.
+        for has_standby in (False, True):
+            told = {**alone, "isDedicated": True, "isLocalDataGuardEnabled": has_standby}
+            found = observe("oci", kind, {}, told)["multiZone"]
+            self.assertEqual((found.value, found.reason), (None, OCI_DEDICATED))
+        self.assertFalse(self.values("oci", kind, {}, {**alone, "isDedicated": False})["multiZone"])
+        unsaid = {**alone, "backupRetentionPeriodInDays": True}
+        del unsaid["isRemoteDataGuardEnabled"]
+        self.assertEqual(
+            self.values("oci", kind, {}, unsaid),
+            {"multiZone": None, "encryptionAtRest": True, "backupRetentionDays": None},
+        )
+
+    def test_other_types_have_no_extractor(self):
         self.assertEqual(observe("oci", "Instance", {}, {}), {})
         self.assertEqual(observe("gcp", "storage.googleapis.com/Bucket", {}, {}), {})
 
@@ -488,7 +551,7 @@ class TestResiliencyDrift(ResiliencyDriftCase):
             report.resiliency_drift[0]["evidenceField"], "gcp:settings.availabilityType"
         )
 
-    def test_oci_capabilities_are_never_reported_compliant(self):
+    def test_an_oci_type_without_an_extractor_is_never_reported_compliant(self):
         runtime = {"provider": "oci", "resourceId": "ocid1.dbsystem.oc1..a"}
         inventory = {
             "oci": [
@@ -510,6 +573,32 @@ class TestResiliencyDrift(ResiliencyDriftCase):
             {e["property"] for e in report.resiliency_not_observable},
             {"multiZone", "encryptionAtRest"},
         )
+
+    def test_an_oci_database_without_a_standby_falls_short_of_multi_zone(self):
+        ocid = "ocid1.autonomousdatabase.oc1.iad.a"
+        node = ResourceNode(
+            id="oci#a",
+            name="a",
+            depth=2,
+            source="OCI",
+            resource_type="AutonomousDatabase",
+            extra_fields={
+                "oci_id": ocid,
+                "resiliency": {
+                    "kmsKeyId": "ORACLE_MANAGED_KEY",
+                    "isLocalDataGuardEnabled": False,
+                    "isRemoteDataGuardEnabled": False,
+                },
+            },
+        )
+        runtime = {"provider": "oci", "resourceId": ocid}
+        report = self.drift(model({"multiZone": True}, runtime), {"oci": [asdict(node)]})
+        (finding,) = report.resiliency_drift
+        self.assertEqual(
+            (finding["property"], finding["evidenceField"]),
+            ("multiZone", "oci:isLocalDataGuardEnabled, isRemoteDataGuardEnabled"),
+        )
+        self.assertEqual(report.resiliency_not_observable, [])
 
     def test_pattern_roles_raise_the_expectation_and_name_the_pattern(self):
         implements = {"id": "managed-db", "roleBindings": {"db": "database"}}

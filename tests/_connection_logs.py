@@ -188,7 +188,7 @@ class Flow:
         )
 
 
-def _private(address: str) -> bool:
+def private(address: str) -> bool:
     ranges = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
     parsed = ipaddress.ip_address(address)
     return any(parsed in ipaddress.ip_network(held) for held in ranges)
@@ -198,7 +198,7 @@ def _private(address: str) -> bool:
 _NOTHING = ("-", "-", "0", "0")
 
 
-def _calls(source_port: int, target_port: int) -> bool:
+def calls(source_port: int, target_port: int) -> bool:
     """Whether the ports say that the first of them is the caller's."""
     return (source_port >= 32768 > target_port) or (source_port >= 1024 and target_port < 512)
 
@@ -211,15 +211,15 @@ def _total_of(flow: Flow) -> Tuple[Tuple[str, ...], int]:
     if flow.action != "ACCEPT" or flow.protocol not in (6, 17):
         return (flow.interface, "aside", *_NOTHING), 0
     transport = str(flow.protocol)
-    if _calls(flow.source_port, flow.target_port) and (
-        flow.target_port < 1024 or _private(flow.target)
+    if calls(flow.source_port, flow.target_port) and (
+        flow.target_port < 1024 or private(flow.target)
     ):
         outside = "ipv6" if ":" in flow.source else "outside"
-        caller = flow.source if _private(flow.source) else outside
+        caller = flow.source if private(flow.source) else outside
         # The service writes a port that came through a condition so.
         port = f"{flow.target_port}.0"
         return (flow.interface, "call", caller, flow.target, port, transport), flow.source_port
-    if _calls(flow.target_port, flow.source_port):
+    if calls(flow.target_port, flow.source_port):
         return (flow.interface, "reply", "-", "-", f"{flow.source_port}.0", transport), 0
     return (flow.interface, "undecided", *_NOTHING), 0
 

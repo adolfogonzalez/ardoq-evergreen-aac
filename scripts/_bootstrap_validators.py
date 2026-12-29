@@ -528,12 +528,20 @@ def databricks_source_host(value: Any, where: str) -> str:
 # (parameter key, named value, Terraform variable, lowest, highest, what it is).
 AWS_REGION_NAME = re.compile(r"^[a-z]{2}(-[a-z]+)+-[0-9]$")
 MAX_AWS_ADDITIONAL_REGIONS = 10
-# The logs observed connections are read from (ADR 0080): how many workspaces
-# and log groups may be named, a log group alone or after its region, and the
-# window in whole days.
+# The logs observed connections are read from (ADR 0080, ADR 0087): how many may
+# be named, the form of each name and the window in whole days. A log group
+# stands alone or after its region, a dataset after its project, and a log of
+# Oracle Cloud after its compartment and log group.
 MAX_CONNECTION_WORKSPACES = 5
 MAX_FLOW_LOG_GROUPS = 10
 FLOW_LOG_GROUP = re.compile(r"(?:([a-z]{2}(?:-[a-z]+)+-[0-9]):)?([.\-_/#A-Za-z0-9]{1,512})")
+MAX_NAMED_LOGS = 10
+FLOW_LOG_DATASET = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\.[A-Za-z0-9_]{1,1024}")
+OCI_FLOW_LOG = re.compile(
+    r"(ocid1\.(?:compartment|tenancy)(?:\.[a-z0-9_-]{0,64}){1,4})/"
+    r"(ocid1\.(?:loggroup)(?:\.[a-z0-9_-]{0,64}){1,4})/"
+    r"(ocid1\.(?:log)(?:\.[a-z0-9_-]{0,64}){1,4})"
+)
 CONNECTION_WINDOW_HOURS = (24, 720)
 DEFAULT_CONNECTION_WINDOW_HOURS = 24
 ROTATION_BOUNDS: Tuple[Tuple[str, str, str, int, int, str], ...] = (
