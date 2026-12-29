@@ -1309,6 +1309,7 @@
       "not_reported",
       "not_reported_resources",
       "objective_reading",
+      "observation_note",
       "observation_status",
       "observations",
       "observed_at",

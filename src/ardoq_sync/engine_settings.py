@@ -164,6 +164,7 @@ _OPTIONAL_TEXT: Tuple[str, ...] = (
     "DATABRICKS_ARDOQ_WORKSPACE_ID",
     "KUBERNETES_CLUSTERS",
     "KUBERNETES_ARDOQ_WORKSPACE_ID",
+    "DATADOG_ORGANISATIONS",
     "RED_HAT_CLUSTER_MANAGER_CLIENT_ID",
     "RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET",
     "IDENTITY_ARDOQ_WORKSPACE_ID",
@@ -418,6 +419,10 @@ class EngineSettings:
     # authority of the server's certificate (ADR 0036).
     kubernetes_clusters: Optional[str] = field(default=None, repr=False)
     kubernetes_ardoq_workspace_id: Optional[str] = None
+    # The Datadog organisations asked which service called which: a JSON array
+    # naming each, its site, a token that reads traces alone and the clusters
+    # that report to it (ADR 0089).
+    datadog_organisations: Optional[str] = field(default=None, repr=False)
     # The Red Hat service account that reads Red Hat's cluster manager for the
     # organisation's clusters of its service on AWS (ADR 0063).
     red_hat_cluster_manager_client_id: Optional[str] = field(default=None, repr=False)

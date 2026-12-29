@@ -1,13 +1,14 @@
-"""Connections a cloud's own logs show, in the one shape every reader gives them
-(ADR 0080).
+"""Connections a cloud's own logs or an application's traces show, in the one shape
+every reader gives them (ADR 0080, ADR 0089).
 
 A reader asks a log the organisation already collects for totals by pair, never
 for its lines, and tells an ``ObservedReading`` what it was answered: which
 record was seen, which called what, and which part of the logs was not read. The
 reading turns that into three fields of each record:
 
-- its connections: a destination each, with the ports and protocols seen, and
-  the days it was seen over where they are more than the record's own;
+- its connections: a destination each, with the ports and protocols seen, the
+  days it was seen over where they are more than the record's own, and a note
+  where something of it has to be known to read it right;
 - its state: whether the logs show its own traffic, in part or at all, and why
   not. Being called shows nothing of what a record calls itself;
 - the window: the days of traffic the log held of it, at most those asked for.
@@ -17,7 +18,8 @@ The Gold views read the fields and nothing of the cloud they came from
 name in ``rules.json``. A field has no name in Ardoq, so none is sent there.
 
 How often a connection was seen says that it was seen. Telemetry is sampled and
-a flow record stands for many packets, so it is never a volume.
+a flow record stands for many packets, so it is never a volume. A source that
+does not say how often states none.
 """
 
 import ipaddress
@@ -48,6 +50,7 @@ PORTS_KEY = "destination_ports"
 PROTOCOLS_KEY = "observed_protocols"
 OBSERVATIONS_KEY = "observations"
 CONNECTION_WINDOW_KEY = "window_days"
+NOTE_KEY = "note"
 
 HOURS_OF_A_DAY = 24
 DEFAULT_WINDOW_HOURS = 24
@@ -73,6 +76,17 @@ REASON_NO_TIME = "the time to read the logs ran out"
 REASON_OTHER_SIDE = "it was seen from the other end alone and its own traffic is not in the logs"
 REASON_SHORT = "the log is not known to hold a whole day of it"
 MAX_REASONS = 3
+
+
+@dataclass(frozen=True)
+class ReadingWords:
+    """The reasons a reading gives itself, as they are true of its source."""
+
+    other_side: str = REASON_OTHER_SIDE
+    destinations_cut: str = REASON_DESTINATIONS_CUT
+
+
+LOG_WORDS = ReadingWords()
 
 PROTOCOL_OTHER = "Other"
 # The kinds of call application telemetry names, lower-cased, as they are
@@ -190,13 +204,14 @@ class ReadingTime:
 
 @dataclass
 class _Seen:
-    """How often a destination was seen, by port and protocol, and how many
-    hours ago first."""
+    """How often a destination was seen, by port and protocol, how many hours
+    ago first, and what has to be known of it."""
 
     counts: Dict[Tuple[Optional[int], str], int] = field(
         default_factory=dict[Tuple[Optional[int], str], int]
     )
     hours: int = 0
+    note: str = ""
 
     def total(self) -> int:
         return sum(self.counts.values())
@@ -205,8 +220,9 @@ class _Seen:
 class ObservedReading:
     """What the logs of one kind show of the records they can show."""
 
-    def __init__(self, hours: int) -> None:
+    def __init__(self, hours: int, words: ReadingWords = LOG_WORDS) -> None:
         self._hours = hours
+        self._words = words
         self._calls: Dict[str, Dict[Destination, _Seen]] = {}
         # By record whose own traffic is logged, the hours of it the log holds.
         self._shown: Dict[str, int] = {}
@@ -251,11 +267,13 @@ class ObservedReading:
         protocol: str = "",
         observations: int = 1,
         held_hours: int = 0,
+        note: str = "",
     ) -> None:
         """``caller``, a record, called ``destination``, first ``held_hours``
         ago. A call to itself is none. Two logs that hold one connection do not
         make it two: the larger count of a port and the longer time are kept.
-        Neither end is shown by it (``shown``)."""
+        Neither end is shown by it (``shown``). ``observations`` is 0 where the
+        source does not say how often, and no count is then stated."""
         self.mentioned(caller)
         self.mentioned(destination.record_id)
         if not caller or destination.record_id == caller or of_this_machine(destination.address):
@@ -266,6 +284,7 @@ class ObservedReading:
         key = (port, protocol)
         seen.counts[key] = max(seen.counts.get(key, 0), observations)
         seen.hours = max(seen.hours, held_hours)
+        seen.note = note or seen.note
 
     def fields_of(self, record_id: str) -> Dict[str, Any]:
         """The three fields of a record this reading could show. One the logs do
@@ -278,9 +297,9 @@ class ObservedReading:
         if shown and held < HOURS_OF_A_DAY:
             reasons.append(REASON_SHORT)
         if record_id in self._mentioned and not shown:
-            reasons.append(REASON_OTHER_SIDE)
+            reasons.append(self._words.other_side)
         if len(calls) > MAX_DESTINATIONS:
-            reasons.append(REASON_DESTINATIONS_CUT)
+            reasons.append(self._words.destinations_cut)
         seen = shown or bool(reasons)
         reasons.extend(self._gaps)
         if seen:
@@ -318,9 +337,13 @@ def _stated(state: str, reasons: Iterable[str]) -> str:
     return f"{state}: {said}; and {more} more" if more > 0 else f"{state}: {said}"
 
 
-def _most_seen_first(item: Tuple[Destination, _Seen]) -> Tuple[int, str, str, str]:
+def _most_seen_first(item: Tuple[Destination, _Seen]) -> Tuple[int, bool, str, str, str]:
+    """The order a cut keeps. Where no count is stated all would rank alike, and
+    a destination with a record says more than a name."""
     destination, seen = item
-    return -seen.total(), destination.record_id, destination.address, destination.name
+    total = seen.total()
+    unknown = total == 0 and not destination.record_id
+    return -total, unknown, destination.record_id, destination.address, destination.name
 
 
 def _connection(destination: Destination, seen: _Seen, longer_window: int) -> Dict[str, Any]:
@@ -335,6 +358,7 @@ def _connection(destination: Destination, seen: _Seen, longer_window: int) -> Di
         PROTOCOLS_KEY: ", ".join(protocols),
         OBSERVATIONS_KEY: seen.total(),
         CONNECTION_WINDOW_KEY: longer_window,
+        NOTE_KEY: seen.note,
     }
     return {key: value for key, value in held.items() if value}
 

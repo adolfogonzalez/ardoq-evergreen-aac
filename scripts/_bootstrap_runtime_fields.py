@@ -840,6 +840,15 @@ RUNTIME_FIELDS: Tuple[Field, ...] = (
         "RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET",
         required=False,
     ),
+    # Each Datadog organisation with its site, its token and the clusters that
+    # report to it, as one secret (ADR 0089).
+    secret_field(
+        "kubernetes_source",
+        (*_SOURCES, "kubernetes", "datadogOrganisations"),
+        "JSON array of the Datadog organisations that watch the clusters",
+        "DATADOG_ORGANISATIONS",
+        required=False,
+    ),
     Field(
         "architecture",
         (*_SOURCES, "architectureAsCode", "manifestPath"),

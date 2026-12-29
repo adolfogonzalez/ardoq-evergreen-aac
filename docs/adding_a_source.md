@@ -513,7 +513,8 @@ another cloud needs one that fills an `ObservedReading`
 (`src/ardoq_sync/data_flows/observed.py`) and writes its fields on the records
 it could show, and its name under `observingSources` in
 `src/ardoq_sync/data_flows/rules.json` with the `stateField`
-`observed_connection_status`. The data flow views need no change. A cloud whose
+`observed_connection_status`. The data flow views need no change. The Kubernetes source fills the same fields from
+Datadog's traces (ADR 0089). A cloud whose
 inventory states the host name of its resources gets those properties in
 `src/ardoq_sync/data_flows/stated_hosts.json`, and its connector keeps the names
 through `src/ardoq_sync/data_flows/stated_hosts.py`; a call to one then ends at

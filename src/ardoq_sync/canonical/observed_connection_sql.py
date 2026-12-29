@@ -41,6 +41,7 @@ OBSERVED_COLUMNS: Tuple[str, ...] = (
     "observed_protocols",
     "source_processes",
     "destination_processes",
+    "observation_note",
 )
 # The columns only the VMware export has, and those only a cloud's logs have.
 _VMWARE_ONLY = frozenset({"source_processes", "destination_processes"})
@@ -49,8 +50,9 @@ _CLOUD_KEYS = {
     "destination_name": contract.NAME_KEY,
     "destination_ports": contract.PORTS_KEY,
     "observed_protocols": contract.PROTOCOLS_KEY,
+    "observation_note": contract.NOTE_KEY,
 }
-_CLOUD_ONLY = frozenset({"destination_name", "observed_protocols"})
+_CLOUD_ONLY = frozenset({"destination_name", "observed_protocols", "observation_note"})
 _NO_TEXT = "CAST(NULL AS STRING)"
 
 

@@ -441,6 +441,12 @@ shown by its own traffic, never by being called, and what a log does not
 settle is left out and said in its state. A source is
 read from the fields because its `stateField` in the rules is theirs, so
 another cloud needs a reader and its name in the rules and changes no view.
+Behind `feature.datadog_observed_connections.enabled` the Kubernetes source fills
+them through `connectors/datadog_connections.py`, from the service dependencies of
+Datadog APM (ADR 0089). It asks once every cluster was read, only for the
+environments the workloads state, and ties a service to a workload only by what
+the workload states of itself. `connectors/datadog_organisations.py` says which
+cluster reports to which organisation.
 The flow log readers share two rules: `data_flows/port_rule.py` says which end
 called, and `data_flows/interface_logs.py` which instance held an address.
 The connectors of Azure, AWS, Google Cloud and OCI keep the host names a provider
@@ -710,6 +716,7 @@ Threat-intel lookups embed values in provider queries, so only constrained value
 - **Sentinel KQL** interpolates only validated CVE IDs, STIX IDs and integers, rendered as JSON string literals inside `dynamic([...])`. Feed content and configuration cannot alter the query.
 - **The dependency report of a repository** (ADR 0082) is the one place a redirect is followed: once, by hand, over HTTPS, to one host named in the code, on a session that never held the GitHub token. Only the ID is taken from the address GitHub answers with, and no log line holds the signed address of the file.
 - **Observed connections** (ADR 0080) interpolate nothing: the KQL and the CloudWatch Logs Insights queries are constants. A workspace is a GUID in the path of the request, and a log group and the window are parameters of `StartQuery`.
+- **The Datadog reader** (ADR 0089) sends its token to a host of a closed list and to no other, follows no redirect, and passes the environment as a parameter of the request after checking that it has the form of a tag value. Of a container's variables only `DD_SERVICE` and `DD_ENV` are looked at.
 - **Databricks SQL** binds every value, including source IDs and file paths, as a named parameter, and every table or view name through `IDENTIFIER(:name)`. View bodies cannot hold parameters, so the catalog and schema names they embed must match `^[a-z_][a-z0-9_]{0,254}$` and are backtick-quoted. The workspace URL must be HTTPS on `*.azuredatabricks.net`, and the warehouse and statement IDs are checked against strict patterns before they enter a URL.
 - **GitHub workflow commands** emitted by the exposure check escape `%`, `\r` and `\n`, so feed text cannot inject a second annotation or command. The pull-request description reaches the risk-link policy through an environment variable, never through shell interpolation.
 

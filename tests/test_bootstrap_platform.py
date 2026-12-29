@@ -998,6 +998,29 @@ class TestParameterFile(BootstrapCase):
         del document["sources"]["kubernetes"]
         names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
         self.assertNotIn("KUBERNETES_CLUSTERS", names)
+        self.assertNotIn("DATADOG_ORGANISATIONS", names)
+
+    def test_the_datadog_organisations_are_a_secret_and_optional(self) -> None:
+        named = {
+            name: (value, kind) for name, value, kind in bootstrap.named_values(self.validated())
+        }
+        self.assertEqual(
+            named["DATADOG_ORGANISATIONS"],
+            (
+                "https://kv-ardoq-sync-dev.vault.azure.net/secrets/datadog-organisations",
+                named["KUBERNETES_CLUSTERS"][1],
+            ),
+        )
+        document = example()
+        del document["sources"]["kubernetes"]["datadogOrganisations"]
+        names = {name for name, _, _ in bootstrap.named_values(self.validated(document))}
+        self.assertNotIn("DATADOG_ORGANISATIONS", names)
+        self.assertIn("KUBERNETES_CLUSTERS", names)
+        document["sources"]["kubernetes"]["datadogOrganisations"] = "[]"
+        self.assertIn(
+            "sources.kubernetes.datadogOrganisations holds a literal value",
+            self.problems_of(document),
+        )
 
     def test_the_threat_engine_link_type_is_a_named_value(self) -> None:
         values = {name: value for name, value, _ in bootstrap.named_values(self.validated())}

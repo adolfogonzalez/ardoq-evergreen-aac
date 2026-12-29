@@ -52,6 +52,7 @@ FLAG_KEYS = frozenset(
         "feature.cloud_security_findings.enabled",
         "feature.cmdb_first.enabled",
         "feature.data_architecture.enabled",
+        "feature.datadog_observed_connections.enabled",
         "feature.dog_tag_links.enabled",
         "feature.entra_sign_in_activity.enabled",
         "feature.entrio_cleansing.enabled",

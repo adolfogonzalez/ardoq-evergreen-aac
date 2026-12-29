@@ -134,6 +134,7 @@ needs no Ardoq environment, workspace or component type (ADR 0072).
 | Architecture as Code | `ARCHITECTURE_AS_CODE_MANIFEST_PATH`, `REFERENCE_PATTERNS_PATH`, `ARCHITECTURE_AS_CODE_ARDOQ_WORKSPACE_ID` | |
 | Cross-workspace links | `ARCHITECTURE_REPOSITORY_REFERENCE_TYPE`, `ARCHITECTURE_THREAT_MODEL_REFERENCE_TYPE`, `ARCHITECTURE_RUNTIME_REFERENCE_TYPE` | Numeric only; anything else leaves those links off. |
 | Observed connections | `AZURE_TELEMETRY_WORKSPACE_IDS`, `AZURE_TRAFFIC_WORKSPACE_IDS` (at most 5 GUIDs each), `AWS_FLOW_LOG_GROUPS`, `GCP_FLOW_LOG_DATASETS`, `OCI_FLOW_LOGS` (at most 10 each), `CLOUD_CONNECTIONS_WINDOW_HOURS` (24-720 in whole days, default 24) | Used only with `feature.cloud_observed_connections.enabled` on (ADR 0080, ADR 0087). Any other form stops the load. |
+| Observed calls of Kubernetes workloads | `DATADOG_ORGANISATIONS` (a secret JSON array of 1-5 organisations, each with its name, site, token and clusters); the window is `CLOUD_CONNECTIONS_WINDOW_HOURS` | Used only with `feature.datadog_observed_connections.enabled` on (ADR 0089). A site off the closed list, a cluster not in `KUBERNETES_CLUSTERS` or in two organisations, or any other key stops the run. |
 | Threat intel | `GTI_API_KEY`, `GTI_THREAT_PROFILE_ID`, `GTI_REQUEST_BUDGET` (1-5000, default 300), `SENTINEL_LOG_ANALYTICS_WORKSPACE_ID`, `SENTINEL_LOOKBACK_DAYS` (1-3650, default 90), `THREAT_INTEL_REFERENCE_TYPE_AFFECTS`, `_TARGETS`, `_USES` | The three reference types default to the Connects type. |
 | Unity Catalog | `DATABRICKS_HOST`, `DATABRICKS_SQL_WAREHOUSE_ID`, `UNITY_CATALOG_CATALOG`, `UNITY_CATALOG_SCHEMA` | `DATABRICKS_HOST` must be the `https://` URL of a workspace on `*.azuredatabricks.net`, `*.cloud.databricks.com` or `*.gcp.databricks.com`, with no path. Outside Azure the sync signs in with `DATABRICKS_CLIENT_ID` and `DATABRICKS_CLIENT_SECRET` (ADR 0035). |
 | Logs | `CRIBL_INGEST_URL`, `CRIBL_AUTH_TOKEN`, `CRIBL_LOG_LEVEL` | Forwarding needs both URL and token. Level is `DEBUG`, `INFO`, `WARNING` or `ERROR`. |
@@ -224,6 +225,7 @@ LaunchDarkly cannot be reached at start-up, or any single flag evaluation fails.
 | `feature.servicenow_architecture_decisions.enabled` | off | The ServiceNow connector also reads the architecture decisions of ServiceNow Enterprise Architecture, their versions and what each governs, as components of the type Architecture Decision with a `Governs` reference, and as the decisions of an application in the review pack; never what a decision says. Reads nothing until `SERVICENOW_DECISION_MARKER` says what marks a decision (ADR 0084) |
 | `feature.merged_record.enabled` | off | The records that the clouds, VMware, Ansible and ServiceNow hold of one thing share one Ardoq component, with the values of the merged record; needs `feature.canonical_data_model.enabled` (ADR 0086) |
 | `feature.cloud_observed_connections.enabled` | off | The Azure, AWS, Google Cloud and OCI sources also read which workload was seen to call which, from logs the organisation already collects: application telemetry and traffic analytics in the Log Analytics workspaces named, VPC flow logs in the CloudWatch log groups and the BigQuery datasets named, VCN flow logs in the logs of Oracle Cloud named. Totals by pair over a window of whole days, for the curated model only: nothing is added in Ardoq, no log is switched on and no line of one is kept. A log that did not answer makes its workloads say `Not read` with the reason and fails nothing (ADR 0080) |
+| `feature.datadog_observed_connections.enabled` | off | The Kubernetes source also asks each Datadog organisation named which services called which, one day of the window at a time, and states it on the workloads that state the service by Datadog's own labels or variables. For the curated model only: nothing is added in Ardoq and nothing is written to Datadog. What Datadog does not answer makes the workloads say `Not read` or `Partly read` with the reason and fails nothing. The endpoint is a public beta and no live organisation has been read (ADR 0089) |
 | `feature.site_rotation_attestation.enabled` | off | Connectors read each resource's active state, site and unit from the responses they already fetch, the canonical job keeps the placement and rotation ledgers, the sync stamps the rotation fields and the readiness check adds UC-17 (ADR 0033) |
 | `feature.gcp_resource_manager_tags.enabled` | off | The GCP source reads each resource's Resource Manager tags, inherited ones included, from the search it already makes; nodes carry them, and a resource that states no dog-tag itself takes the one it inherits (ADR 0038) |
 | `feature.data_architecture.enabled` | off | The sync stamps each data store with its kind, classification, owner status, residency and what needs attention, the Databricks source reads Unity Catalog's table lineage and connects schema to schema, and the readiness check adds the nineteen fields and six reports of the stamps (ADR 0051) |
@@ -2313,6 +2315,9 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   no observation of a flow: the summary and the coverage count it apart. A
   sensitivity is suggested from the stated classification of the store a row
   reaches, with its basis, and never held as the flow's own.
+  `observation_note` says what has to be known to read an observed connection
+  right: that several workloads state the name of an end, or that the end called
+  may be a store or a queue of that name (ADR 0089).
   `src/ardoq_sync/data_flows/rules.json` holds the grades, the directions,
   the permission sources, the shared services, the protocols, the sources
   that record and that observe, and the limit. Unity Catalog grants
@@ -2364,6 +2369,21 @@ real-world element ([ADR 0015](adr/0015-canonical-data-model-and-provenance.md),
   of Google Cloud writes to a dataset of its own are not read. The readers
   of all four clouds have run against real logs, and the views on a Databricks
   SQL warehouse (`docs/testing.md`).
+- **Observed calls of Kubernetes workloads** (ADR 0089), behind
+  `feature.datadog_observed_connections.enabled`, off by default.
+  `src/ardoq_sync/connectors/datadog_connections.py` asks the service
+  dependencies of Datadog APM, with GET alone, for each day of
+  `CLOUD_CONNECTIONS_WINDOW_HOURS` and each environment the workloads state, at
+  most ten in an organisation and 900 seconds in all.
+  `src/ardoq_sync/connectors/datadog_organisations.py` holds which cluster reports
+  to which organisation. A Deployment, StatefulSet, DaemonSet or CronJob, on a
+  cluster of any cloud or one the organisation runs itself, is tied by the labels
+  `tags.datadoghq.com/service` and `/env` on it or its pod template, or by the plain
+  values of `DD_SERVICE` and `DD_ENV`; never by a similar name. Workloads of one
+  application that state one name each have its calls, with a note; those of
+  different applications have none. No count is stated, since Datadog gives none.
+  Ardoq is sent nothing of it. The endpoint is a public beta of Datadog and has to
+  be tested again once it is generally available.
 - **How an application is built** (`src/ardoq_sync/canonical/application_build_views.py`,
   ADR 0075). Six Gold views over what the model already holds, with no table
   of their own and no column on the entity, each row keyed to the

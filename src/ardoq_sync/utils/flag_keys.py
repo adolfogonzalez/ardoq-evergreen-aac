@@ -147,6 +147,10 @@ FF_FEATURE_SERVICENOW_ARCHITECTURE_DECISIONS = "feature.servicenow_architecture_
 # in Log Analytics, and VPC flow logs in CloudWatch Logs (ADR 0080). Off, no
 # request differs; on, no logging is turned on and nothing goes to Ardoq.
 FF_FEATURE_CLOUD_OBSERVED_CONNECTIONS = "feature.cloud_observed_connections.enabled"
+# Asks Datadog APM which service called which and states it on the workloads of
+# the Kubernetes source that name those services (ADR 0089). Off, Datadog is not
+# asked and no record differs; on, nothing goes to Ardoq.
+FF_FEATURE_DATADOG_OBSERVED_CONNECTIONS = "feature.datadog_observed_connections.enabled"
 # Where each workload is active, and the placement and rotation ledgers built from it
 # (ADR 0033). Off, no connector reads a state and no tree changes.
 FF_FEATURE_SITE_ROTATION_ATTESTATION = "feature.site_rotation_attestation.enabled"

@@ -380,7 +380,7 @@
       }
     },
     "kubernetes": {
-      "$comment": "The applications running in one or more Kubernetes clusters of any flavour, built by hand or managed (AKS, EKS, GKE, OKE): namespaces, Deployments, StatefulSets, DaemonSets, CronJobs, Services and Ingresses (ADR 0036). clusters is one Key Vault secret holding a JSON array with an object for each cluster: name (lower-case letters, digits and hyphens), server (the https address of its API server), token (the bearer token of a service account that may only get and list) and, where the API server's certificate is signed by the cluster's own authority, caCertificate (PEM, or its base64 as a kubeconfig holds it); excludeNamespaces optionally lists namespaces to leave out. A Key Vault secret holds 25 KB, about seven clusters with their certificates. clusterManagerClientId and clusterManagerClientSecret are optional: the client ID and client secret of a Red Hat service account that may only view clusters, read with feature.openshift_cluster_manager.enabled on for the organisation's Red Hat OpenShift Service on AWS clusters (ADR 0063); with them, clusters may be left out.",
+      "$comment": "The applications running in one or more Kubernetes clusters of any flavour, built by hand or managed (AKS, EKS, GKE, OKE): namespaces, Deployments, StatefulSets, DaemonSets, CronJobs, Services and Ingresses (ADR 0036). clusters is one Key Vault secret holding a JSON array with an object for each cluster: name (lower-case letters, digits and hyphens), server (the https address of its API server), token (the bearer token of a service account that may only get and list) and, where the API server's certificate is signed by the cluster's own authority, caCertificate (PEM, or its base64 as a kubeconfig holds it); excludeNamespaces optionally lists namespaces to leave out. A Key Vault secret holds 25 KB, about seven clusters with their certificates. clusterManagerClientId and clusterManagerClientSecret are optional: the client ID and client secret of a Red Hat service account that may only view clusters, read with feature.openshift_cluster_manager.enabled on for the organisation's Red Hat OpenShift Service on AWS clusters (ADR 0063); with them, clusters may be left out. datadogOrganisations is optional: one Key Vault secret holding a JSON array of the Datadog organisations that watch the clusters, read with feature.datadog_observed_connections.enabled on (ADR 0089). Each object has name (lower-case letters, digits and hyphens), site (as Datadog writes it, such as datadoghq.eu), token (a service access token with the one scope apm_read) and clusters, each with the name it has in the cluster list and, where the cluster's Datadog agent sets one environment for all, environment.",
       "clusters": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/kubernetes-clusters"
       },
@@ -389,6 +389,9 @@
       },
       "clusterManagerClientSecret": {
         "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/red-hat-cluster-manager-client-secret"
+      },
+      "datadogOrganisations": {
+        "keyVaultSecretId": "https://kv-ardoq-sync-dev.vault.azure.net/secrets/datadog-organisations"
       }
     },
     "productReference": {

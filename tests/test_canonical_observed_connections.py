@@ -9,13 +9,24 @@ of a workload whose logs were read, in part or not at all.
 
 import dataclasses
 import unittest
+from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional, Sequence
 
 import _cloud_flow_records as cloud
 import _flow_records as records
+from _datadog import Datadog, Trace, organisation, reader_of
 from test_canonical_data_flow_views import FlowScenario, Row, ends, one
+from test_canonical_resolution_scenarios import SCHEMAS
 
 from ardoq_sync.canonical import data_flow_views as views
+from ardoq_sync.canonical.cleanse_tables import clean_table
+from ardoq_sync.canonical.layout import SOURCE_TABLE_TOKENS
+from ardoq_sync.connectors.datadog_connections import (
+    REASON_NO_ENVIRONMENT,
+    REASON_NO_SERVICE,
+    Statement,
+    Workload,
+)
 from ardoq_sync.data_flows import observed
 from ardoq_sync.data_flows import rules as flow_rules
 from ardoq_sync.data_flows.observed import Destination, ObservedReading
@@ -273,7 +284,115 @@ class TestWhatIsComparedAndCovered(unittest.TestCase):
             for source in flow_rules.load_rules().observing_sources
             if source.state_field == observed.STATUS_FIELD
         }
-        self.assertEqual(read, {"AWS", "Azure", "GCP", "OCI"})
+        self.assertEqual(read, {"AWS", "Azure", "GCP", "OCI", "Kubernetes"})
+
+
+class TestTheTracesOfWorkloads(unittest.TestCase):
+    """What the reader of Datadog writes on Kubernetes workloads (ADR 0089)."""
+
+    def loaded(self, checkout: Sequence[str], stock: Sequence[str]) -> FlowScenario:
+        """Workloads of each application, all of one service of its own, where
+        the service of Checkout called that of Stock; ServiceNow records it."""
+        held = [
+            Workload(name, "shop", (key,), Statement(service, "prod"))
+            for names, key, service in (
+                (checkout, cloud.CHECKOUT, "checkout"),
+                (stock, cloud.STOCK, "stock"),
+            )
+            for name in names
+        ]
+        traces = [Trace("checkout", "stock"), Trace("stock", "stock")]
+        fields = reader_of((organisation(), Datadog(traces))).fields(held)
+        return FlowScenario().load(
+            {
+                "ServiceNow": [
+                    records.application(
+                        "checkout",
+                        cloud.CHECKOUT,
+                        "Checkout",
+                        cmdb_relationships=[["servicenow-stock", "RECEIVES_DATA_FROM"]],
+                    ),
+                    records.application("stock", cloud.STOCK, "Stock"),
+                ],
+                "Kubernetes": [
+                    ResourceNode(
+                        id=workload.record_id,
+                        name=workload.record_id,
+                        depth=2,
+                        source="Kubernetes",
+                        resource_type="KubernetesDeployment",
+                        extra_fields={
+                            "dog_tag_apm": workload.applications[0],
+                            **fields[workload.record_id],
+                        },
+                    )
+                    for workload in held
+                ],
+            }
+        )
+
+    def test_a_call_is_one_row_between_the_two_applications_and_agrees_with_the_cmdb(self) -> None:
+        scenario = self.loaded(["web"], ["db"])
+        row = one(scenario.flows(), evidence_grade=OBSERVED_CONNECTION)
+        self.assertEqual(ends(row), ("web", "db"))
+        self.assertEqual(row["from_application_enterprise_entity_id"], "Checkout")
+        self.assertEqual(row["to_application_enterprise_entity_id"], "Stock")
+        for column in ("observations", "observation_note", "destination_ports"):
+            self.assertIsNone(row[column], column)
+        self.assertEqual(row["observed_window_days"], 1)
+        pair = scenario.pairs()["Checkout", "Stock"]
+        self.assertEqual(pair["comparison"], views.RECORDED_AND_OBSERVED)
+        self.assertEqual(pair["observed_connections"], 1)
+        coverage = scenario.coverage()["Checkout"]
+        self.assertEqual(coverage["observation_status"], STATE_REPORTED)
+
+    def test_a_shared_name_says_so_on_each_connection_and_names_the_right_application(self) -> None:
+        scenario = self.loaded(["web"], ["db-blue", "db-green"])
+        rows = [row for row in scenario.flows() if row["evidence_grade"] == OBSERVED_CONNECTION]
+        self.assertEqual(sorted(ends(row)[1] or "" for row in rows), ["db-blue", "db-green"])
+        for row in rows:
+            self.assertEqual(row["to_application_enterprise_entity_id"], "Stock")
+            self.assertEqual(row["observation_note"], "the service called is stated by 2 workloads")
+
+    def test_the_runbook_s_query_lists_the_workloads_whose_labels_are_missing(self) -> None:
+        text = (Path(__file__).resolve().parents[1] / "docs/ardoq_sync_runbooks.md").read_text(
+            encoding="utf-8"
+        )
+        _, _, runbook = text.partition("## Runbook 41:")
+        query = runbook.split("```sql\n", 1)[1].split("```", 1)[0].strip().rstrip(";")
+        table = clean_table("arch", SCHEMAS, SOURCE_TABLE_TOKENS["Kubernetes"])
+        self.assertIn("kubernetes_clean", table)
+        held = [
+            Workload("web", "shop", (cloud.CHECKOUT,), Statement("checkout", "prod")),
+            Workload("cron", "shop", (cloud.CHECKOUT,), Statement(reason=REASON_NO_SERVICE)),
+            Workload("db", "shop", (), Statement("stock")),
+            Workload("far", "elsewhere", (cloud.STOCK,), Statement(reason=REASON_NO_SERVICE)),
+        ]
+        fields = reader_of((organisation(), Datadog([Trace("checkout")]))).fields(held)
+        scenario = FlowScenario()
+        for run, workloads in enumerate((held, held[:3])):
+            nodes = [
+                ResourceNode(
+                    id=workload.record_id,
+                    name=workload.record_id,
+                    depth=2,
+                    source="Kubernetes",
+                    resource_type="KubernetesDeployment",
+                    extra_fields={
+                        "dog_tag_apm": next(iter(workload.applications), None),
+                        **fields[workload.record_id],
+                    },
+                )
+                for workload in workloads
+            ]
+            scenario.load({"Kubernetes": nodes}, run=run)
+        self.assertEqual(
+            scenario.warehouse.execute(query.replace("kubernetes_clean", table), {}),
+            [
+                [cloud.CHECKOUT, "cron", f"Not read: {REASON_NO_SERVICE}"],
+                ["No dog-tag", "db", f"Not read: {REASON_NO_ENVIRONMENT}"],
+            ],
+        )
 
 
 if __name__ == "__main__":

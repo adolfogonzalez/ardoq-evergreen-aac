@@ -283,9 +283,9 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         "evidence_grade": (
             f"How the row is known: {grades}; {rules.declared_flow_grade} too for a "
             "relationship of any type an architecture file declares a flow on; "
-            f"{rules.observed_grade} where a machine or a monitored application was seen to "
-            "call another, which for a flow log says that the call was allowed on its way "
-            "and not that the other end took it; "
+            f"{rules.observed_grade} where a machine, a monitored application or a Kubernetes "
+            "workload was seen to call another, which for a flow log says that the call was "
+            "allowed on its way and not that the other end took it; "
             f"{DECLARED_CONNECTION} for a connection a CALM file declares that no flow of the "
             "file crosses, on a relationship of no type graded here; "
             f"{rules.permitted_grade} in the view of permitted access only. A dependency "
@@ -409,9 +409,10 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "destination_name": (
             "The host name a monitored application called, as its telemetry gives it, "
-            "without path, parameter or user; null on any other row. It ties the row to a "
-            "record only where the provider of that one record states this very name, never "
-            "by how it is built. Network metadata of the estate."
+            "without path, parameter or user, or the name of the service a Kubernetes "
+            "workload called that no workload is tied to; null on any other row. It ties the "
+            "row to a record only where the provider of that one record states this very name, "
+            "never by how it is built. Network metadata of the estate."
         ),
         "destination_ports": (
             "The destination ports an observed connection was seen on. The flow logs of AWS "
@@ -425,15 +426,25 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         "observed_protocols": (
             "What the logs of a cloud say the connection was: TCP or UDP from a flow log, or the "
             "kind of call from application telemetry, of a closed list and Other for the "
-            "rest; null on any other row."
+            "rest; null on any other row, and where the traces of a service were read, which "
+            "do not say."
         ),
         "source_processes": "The processes on the calling machine seen to open the connection.",
         "destination_processes": "The processes on the machine called seen to answer.",
+        "observation_note": (
+            "What has to be known to read an observed connection right, null where there is "
+            "nothing: that the service that called, or the one called, is stated by several "
+            "Kubernetes workloads of one application, and the traces do not say which of them "
+            "it was, so that the connection is stated of each; or that the service called was "
+            "not seen calling, so that it may be a store or a queue of that name."
+        ),
         "observations": (
             "How many rows of the export or the log the connection was seen in; null unless "
-            "observed. It says that the connection was seen and how firmly, never how much "
-            "was sent: telemetry is sampled and a flow log row stands for many packets. A row "
-            "is an attempt that the side of the caller allowed: a call that failed counts too."
+            "observed, and for a connection from the traces of a Kubernetes workload, whose "
+            "source says that a call was seen and not how often. It says that the connection was "
+            "seen and how firmly, never how much was sent: telemetry is sampled and a flow log "
+            "row stands for many packets. A row is an attempt that the side of the caller "
+            "allowed: a call that failed counts too."
         ),
         "shared_service": (
             f"The shared service the row is a connection to, one of {services}, by the "
@@ -525,9 +536,9 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
         ),
         "observation_status": (
             f"Whether connections of the application were looked for: {STATE_REPORTED} "
-            "when every machine or monitored application of it in a source that observes "
-            f"connections ({observing}) was analysed whole and hosts_not_observed is 0, and "
-            "only then does no observed connection mean none was seen in the window; "
+            "when every machine, monitored application or Kubernetes workload of it in a source "
+            f"that observes connections ({observing}) was analysed whole and hosts_not_observed "
+            "is 0, and only then does no observed connection mean none was seen in the window; "
             f"{PARTLY_REPORTED} when some were analysed, or were in part (one seen only "
             "from the other end of a call among them), and others, or "
             f"hosts no such source holds, were not; {NOT_REPORTED} when none was: a log "
@@ -543,7 +554,8 @@ def _comments(rules: FlowRules) -> Dict[str, str]:
             "record, and host names it was seen to call that are tied to none."
         ),
         "machines": (
-            "Machines and monitored applications of the application in a source that "
+            "Machines, monitored applications and Kubernetes workloads of the application "
+            "in a source that "
             f"observes connections ({observing}) whose record says whether it was analysed."
         ),
         "machines_reported": "Those of them the analysis reported on whole.",

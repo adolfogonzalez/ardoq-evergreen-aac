@@ -244,6 +244,7 @@ class Config(metaclass=_SettingsFacade):
 
     KUBERNETES_CLUSTERS: Optional[str]
     KUBERNETES_ARDOQ_WORKSPACE_ID: Optional[str]
+    DATADOG_ORGANISATIONS: Optional[str]
     RED_HAT_CLUSTER_MANAGER_CLIENT_ID: Optional[str]
     RED_HAT_CLUSTER_MANAGER_CLIENT_SECRET: Optional[str]
     ENTRA_GRAPH_BASE_URL: Optional[str]

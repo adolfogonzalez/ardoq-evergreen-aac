@@ -395,7 +395,7 @@
         "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
         "flow_authentication", "flow_purpose", "destination_address", "destination_name",
         "destination_ports", "observed_protocols", "source_processes", "destination_processes",
-        "observations", "shared_service",
+        "observation_note", "observations", "shared_service",
         "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
       ],
       "lists": ["contributing_sources"],
@@ -426,7 +426,7 @@
         "suggestion_basis", "flow_style", "flow_protocol", "flow_protocol_declared",
         "flow_authentication", "flow_purpose", "destination_address", "destination_name",
         "destination_ports", "observed_protocols", "source_processes", "destination_processes",
-        "observations", "shared_service",
+        "observation_note", "observations", "shared_service",
         "contributing_sources", "first_seen_at", "last_seen_batch_id", "observed_window_days"
       ],
       "lists": ["contributing_sources"],

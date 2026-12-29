@@ -838,6 +838,18 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         adr="ADR 0080",
     ),
     Evidence(
+        "Calls of Kubernetes workloads from Datadog, a public beta",
+        (
+            "test_datadog_organisations.py",
+            "test_datadog_connections.py",
+            "test_datadog_run.py",
+        ),
+        "Everything: no Datadog organisation was read. Again once Datadog ends the beta",
+        NOT_SENT,
+        flags=(flags.FF_FEATURE_DATADOG_OBSERVED_CONNECTIONS,),
+        adr="ADR 0089",
+    ),
+    Evidence(
         "How an application is built",
         ("test_application_build_rules.py", "test_canonical_application_build_views.py"),
         "The versions of an estate in use",

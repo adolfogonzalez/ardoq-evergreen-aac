@@ -5244,3 +5244,121 @@ values and tags people had added to it do not come with it.
 
 **Not proven:** nothing of this ran against an Ardoq tenant. Try it first in an
 environment that is not production.
+
+## Runbook 41: Read the Calls of Kubernetes Workloads from Datadog
+
+**When to use:** to show what the applications on your clusters were seen to
+call, where Datadog APM already traces them
+([ADR 0089](adr/0089-read-the-calls-of-kubernetes-workloads-from-datadog.md)).
+Off, nothing is asked. A cluster on any cloud, or one you run yourself, is read
+the same way. The platform installs nothing and changes nothing in Datadog.
+
+**The endpoint is a public beta of Datadog.** Nothing of this has run against a
+live organisation. Try it first in an environment that is not production. Once
+Datadog makes the endpoint generally available and supported, the reader has to
+be rebuilt where needed and tested again.
+
+**Ask of the platform team:**
+
+1. Which Datadog organisation, on which site, each cluster reports to.
+2. For each organisation, a service access token with the one scope `apm_read`,
+   and the date it ends.
+3. On each workload and its pod template, the labels `tags.datadoghq.com/service`
+   and `tags.datadoghq.com/env`. Where the Datadog agent of a cluster sets one
+   environment for all of it, its name is enough.
+4. The dog-tag on each workload or its namespace, as for every source.
+
+**Turning it on:**
+
+1. Write the organisations to Key Vault as one secret, a JSON array:
+
+   ```json
+   [
+     {
+       "name": "europe",
+       "site": "datadoghq.eu",
+       "token": "<service access token>",
+       "clusters": [
+         {"name": "shop-prod"},
+         {"name": "shop-test", "environment": "test"}
+       ]
+     }
+   ]
+   ```
+
+   A cluster has the name it has in `KUBERNETES_CLUSTERS` and stands in one
+   organisation. State an `environment` only where the whole cluster has one.
+   Name the secret in `sources.kubernetes.datadogOrganisations` of the bootstrap
+   parameters, which gives the job `DATADOG_ORGANISATIONS`.
+2. Let the job's network reach `api.<site>` over `https` for each site.
+3. Turn on `feature.datadog_observed_connections.enabled` and run the sync and
+   the canonical job. `CLOUD_CONNECTIONS_WINDOW_HOURS` is the window here too: a
+   request is made for each day of it and each environment.
+4. List the workloads whose labels are missing or wrong, by application, for the
+   platform team. The table is in the cleansed silver schema:
+
+   ```sql
+   SELECT coalesce(get_json_object(attributes_json, '$.extra_fields.dog_tag_apm'),
+                   'No dog-tag') AS application,
+          source_record_id AS workload,
+          get_json_object(attributes_json, '$.extra_fields.observed_connection_status') AS says
+   FROM kubernetes_clean
+   WHERE _ingest_batch_id = (SELECT max(_ingest_batch_id) FROM kubernetes_clean)
+     AND get_json_object(attributes_json, '$.extra_fields.observed_connection_status')
+         LIKE 'Not read: it states%'
+   ORDER BY application, workload;
+   ```
+
+**What a workload says, and what to do:**
+
+| It says | Do |
+|---|---|
+| `Reported` | Nothing. No connection now means that Datadog saw none within the window |
+| `Not read: it states no Datadog service` | Set the service label on the workload and its pod template |
+| `Not read: it states no Datadog environment` | Set the environment label, or state the environment of the cluster in the setting |
+| `Not read: it states its Datadog service or environment for one container alone` | Set the label for the whole workload |
+| `Not read: it takes its Datadog service or environment from elsewhere` | A variable refers to a config map, a secret or another variable. State the value in the label |
+| `Not read: it states more than one Datadog service or environment` | Its labels, its pod template or its variables disagree. Make them one |
+| `Not read: it states a Datadog service or environment that Datadog would write otherwise` | Use lower-case letters, digits and `_`, `-`, `:`, `.` or `/`, with no underscore at either end and no two in a row; at most 100 characters for the service and 196 for the environment |
+| `Not read: its Datadog service is stated by workloads that are not known to be of one application` | Give each application a service name of its own, or add the dog-tag that is missing |
+| `Not read: no Datadog organisation is named for its cluster` | Add the cluster to its organisation in the setting, or accept the gap |
+| `... more than 10 Datadog environments are stated ...` | Those most workloads state are read. Correct environments that are misspelt |
+| `Partly read: ... lists its service without a call ...` | It may call nothing, or may send no traces. Ask its owner |
+| `Partly read: ... seen only where another called it` | It sends no traces. Trace it, or accept the gap |
+| `Not reported` | Datadog does not list the service. Check that the workload is traced and that the label is the name Datadog shows |
+| `Partly read: more than 200 destinations were seen ...` | Those with a record are kept first. Ask whether the service is one application |
+| `... Datadog refused the token or its scope` | The token has ended, was revoked or lacks `apm_read` |
+| `... Datadog allows no more questions now` | Something else uses the rate of the organisation. Shorten the window |
+| `... Datadog refused the question for a day` | The window may be longer than Datadog answers for. Shorten it |
+| `... gave no answer ...`, `... the time to ask Datadog ran out` | The next run asks again. Shorten the window if it stays |
+| `... gave an answer for a day that is larger than the platform reads` | One environment holds very many services. Ask Datadog's administrators whether it can be split |
+| `... gave an answer for a day that cannot be read` | The endpoint may have changed. Turn the flag off and raise a defect |
+
+Datadog failing never fails the source: the clusters are read and pushed as
+before.
+
+**What is not a mistake:**
+
+- `observation_note` says that several workloads state one service. Datadog does
+  not tell them apart, so each has the calls of all.
+- `observation_note` says that the service called was not seen calling, so it may be
+  a store or a queue of that name. Datadog lists databases and queues as services
+  too. Compare with Datadog's own page before you act on such a row.
+- The number of observations is empty. Datadog gives none.
+- A row that ends at `Unidentified target` shows a service no workload you read
+  states, or no name where Datadog withheld an address.
+- An application that said `Reported` can now say `Partly reported`, because one of
+  its workloads is not labelled.
+
+**What the platform cannot see:** a workload in an excluded namespace, on a cluster
+that is not listed or that no organisation is named for, or a pod made by hand may
+state the same service name. Its calls then show on the workloads that are read,
+without a note. Name such a workload differently. A service or an environment that
+a container takes with `envFrom` is not seen either: state it in the label.
+
+**Rotating a token:** make the new one, write the whole secret again and delete the
+old one after the next run.
+
+**Rollback:** turn the flag off. Datadog is not asked from the next run on and the
+coverage says that nobody looked. Revoke the tokens. Nothing in Ardoq changes
+either way.

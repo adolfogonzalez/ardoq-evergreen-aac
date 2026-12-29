@@ -41,6 +41,11 @@ here takes the record's fields and says the service; one that was not read
 here stands as a cluster of its own. A service account that is not configured
 or is refused leaves the clusters saying ``Not reported`` and keeps what Ardoq
 holds of the clusters that stand alone.
+
+With ``feature.datadog_observed_connections.enabled`` on and a Datadog
+organisation named, each workload also says what the traces of its service show
+it called (``datadog_connections``, ADR 0089). Datadog is asked once every
+cluster was read; what it does not answer fails nothing here.
 """
 
 import contextlib
@@ -71,6 +76,13 @@ from ardoq_sync.connectors import active_placement
 from ardoq_sync.connectors import kubernetes_openshift as openshift
 from ardoq_sync.connectors import openshift_cluster_manager as cluster_manager
 from ardoq_sync.connectors.base import SourceConnector
+from ardoq_sync.connectors.datadog_connections import (
+    DatadogConnectionReader,
+    Workload,
+    statement_of,
+)
+from ardoq_sync.connectors.datadog_organisations import SETTING as DATADOG_SETTING
+from ardoq_sync.connectors.datadog_organisations import Organisation, parse_organisations
 from ardoq_sync.connectors.estate_reads import PlacementReads
 from ardoq_sync.connectors.kubernetes_clusters import SETTING, Cluster, parse_clusters
 from ardoq_sync.connectors.kubernetes_nodes import cloud_instance, cluster_fields
@@ -101,6 +113,7 @@ from ardoq_sync.utils.dog_tag import DogTag, read_dog_tag, stamp_tag
 from ardoq_sync.utils.exceptions import APIError
 from ardoq_sync.utils.flag_keys import (
     FF_CONNECTOR_KUBERNETES,
+    FF_FEATURE_DATADOG_OBSERVED_CONNECTIONS,
     FF_FEATURE_KUBERNETES_CLOUD_LINKS,
     FF_FEATURE_KUBERNETES_OPENSHIFT,
     FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER,
@@ -457,11 +470,16 @@ class KubernetesConnector(PlacementReads):
         flags: Any = None,
         settings: Optional[EngineSettings] = None,
         manager: Optional[cluster_manager.ClusterManager] = None,
+        calls: Optional[DatadogConnectionReader] = None,
     ) -> None:
         super().__init__(source_name=SOURCE_NAME, flags=flags, session=session, settings=settings)
         self.clusters = tuple(clusters)
         # Red Hat's cluster manager, where its service account is configured.
         self._manager = manager
+        # Datadog, where it is asked what the workloads call (ADR 0089), and what
+        # each workload of this read states of itself.
+        self._calls = calls
+        self._stated: Dict[str, Workload] = {}
         # requests takes a certificate authority as a file; the certificate is
         # public, and the file is removed when the connector closes.
         self._ca_files: Dict[str, str] = {}
@@ -496,6 +514,7 @@ class KubernetesConnector(PlacementReads):
         )
         # Made once the list is known to parse: a list refused would leave the
         # reader's session open with nothing to close it.
+        organisations = _datadog_organisations(flags, active, clusters)
         manager = cluster_manager.ClusterManager.create(active) if _manager_wanted(flags) else None
         if not clusters and manager is None:
             # With the cluster manager read, the source may read no cluster itself.
@@ -503,12 +522,25 @@ class KubernetesConnector(PlacementReads):
                 "%s is not configured - skipping.", SETTING
             )
             return None
+        calls: Optional[DatadogConnectionReader] = None
         try:
+            if organisations:
+                calls = DatadogConnectionReader.create(
+                    organisations, active.cloud_connections_window_hours
+                )
             http_session = session or create_session_with_retries()
-            return cls(http_session, clusters, flags=flags, settings=settings, manager=manager)
+            return cls(
+                http_session,
+                clusters,
+                flags=flags,
+                settings=settings,
+                manager=manager,
+                calls=calls,
+            )
         except BaseException:
-            if manager is not None:
-                manager.close()
+            for opened in (manager, calls):
+                if opened is not None:
+                    opened.close()
             raise
 
     def get_ardoq_workspace_id(self) -> str:
@@ -524,6 +556,8 @@ class KubernetesConnector(PlacementReads):
     def close(self) -> None:
         try:
             self._remove_ca_files()
+            if self._calls is not None:
+                self._calls.close()
             if self._manager is not None:
                 self._manager.close()
         finally:
@@ -836,7 +870,11 @@ class KubernetesConnector(PlacementReads):
         for kind in kinds:
             for (namespace, name), row in resources[kind.slug].items():
                 extra = {"namespace": namespace, **kind.fields(row, kind.resource_type)}
-                self._stamp(extra, _object(row, "metadata"), inherited[namespace])
+                tag = self._stamp(extra, _object(row, "metadata"), inherited[namespace]).tag
+                if kind.workload and self._calls is not None:
+                    self._state_service(
+                        node_id(kind.slug, namespace, name), cluster, row, kind, tag
+                    )
                 if placement:
                     extra.update(site)
                     if kind.workload:
@@ -854,6 +892,18 @@ class KubernetesConnector(PlacementReads):
                 )
         self._log.info("Kubernetes: read %d nodes from %s.", len(nodes), cluster.name)
         return nodes
+
+    def _state_service(
+        self, record_id: str, cluster: Cluster, row: Mapping[str, Any], kind: Kind, tag: DogTag
+    ) -> None:
+        """Keeps what a workload states of itself for Datadog (ADR 0089): its own
+        labels, those of its pod template and two variables of its containers."""
+        template = _pod_template(row, kind.resource_type)
+        labels = [_object(held, "metadata").get("labels") for held in (row, template)]
+        containers = _rows(_object(template, "spec"), "containers")
+        self._stated[record_id] = Workload(
+            record_id, cluster.name, tag.apm, statement_of(labels, containers)
+        )
 
     def _links(
         self,
@@ -990,8 +1040,13 @@ class KubernetesConnector(PlacementReads):
         nodes: List[ResourceNode] = []
         self._unread = frozenset()
         self._causes = {}
+        self._stated = {}
         for cluster in self.clusters:
             nodes.extend(self._cluster_nodes(cluster))
+        if self._calls is not None:
+            calls = self._calls.fields(list(self._stated.values()))
+            for node in nodes:
+                node.extra_fields.update(calls.get(node.id, {}))
         if _manager_wanted(self._flags):
             nodes.extend(self._managed_clusters(nodes))
         # What one cluster could not list is kept in Ardoq for every cluster:
@@ -1003,6 +1058,24 @@ class KubernetesConnector(PlacementReads):
 def _manager_wanted(flags: Any) -> bool:
     """Red Hat's cluster manager is read only where OpenShift is."""
     return flags is not None and in_effect(flags, FF_FEATURE_OPENSHIFT_CLUSTER_MANAGER)
+
+
+def _datadog_organisations(
+    flags: Any, settings: EngineSettings, clusters: Sequence[Cluster]
+) -> Tuple[Organisation, ...]:
+    """The Datadog organisations to ask, none with the reading off or without
+    its setting. A setting that is refused stops the run (ADR 0089)."""
+    if not flags.is_enabled(FF_FEATURE_DATADOG_OBSERVED_CONNECTIONS, default=False):
+        return ()
+    if not settings.datadog_organisations:
+        logging.getLogger(__name__).warning(
+            "The calls Datadog observed are asked for and %s is not configured: none is read.",
+            DATADOG_SETTING,
+        )
+        return ()
+    return parse_organisations(
+        settings.datadog_organisations, [cluster.name for cluster in clusters]
+    )
 
 
 def _write_ca(certificate: str) -> str:

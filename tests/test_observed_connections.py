@@ -180,6 +180,15 @@ class TestAReading(unittest.TestCase):
         names = {connection["destination_name"] for connection in fields[CONNECTIONS_FIELD]}
         self.assertNotIn("a-seldom", names)
 
+    def test_a_record_comes_before_a_name_only_where_no_count_is_stated(self) -> None:
+        for count, first in ((0, DATABASE.record_id), (1, "")):
+            with self.subTest(count=count):
+                reading = observed.ObservedReading(24)
+                reading.called(WEB, DATABASE, observations=count)
+                reading.called(WEB, Destination(name="a-host"), observations=count)
+                held = reading.fields_of(WEB)[CONNECTIONS_FIELD]
+                self.assertEqual(held[0].get("destination_record_id", ""), first)
+
     def test_the_ports_shown_are_bounded(self) -> None:
         for port in range(1, observed.MAX_PORTS_SHOWN + 5):
             self.reading.called(WEB, DATABASE, port)

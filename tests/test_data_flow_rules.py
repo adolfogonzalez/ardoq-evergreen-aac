@@ -196,6 +196,8 @@ class TestWhatWasLookedForAndWhatIsBounded(unittest.TestCase):
                 ("Azure", observed.STATUS_FIELD),
                 ("GCP", observed.STATUS_FIELD),
                 ("OCI", observed.STATUS_FIELD),
+                # And the one of the traces of its workloads (ADR 0089).
+                ("Kubernetes", observed.STATUS_FIELD),
             ],
         )
         self.assertEqual(held.host_classes, ("Infrastructure CI",))

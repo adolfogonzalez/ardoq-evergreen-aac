@@ -438,3 +438,10 @@ named the fields by itself, as its documentation says, and the answers of the
 instance called were not taken for calls. "Not run" above no longer holds for
 AWS. No query has been stopped with `logs:StopQuery` yet. The run is in
 `docs/testing.md`.
+
+## Note, 2026-12-29: traces fill the contract too
+
+ADR 0089 adds a reader of Datadog's traces for Kubernetes workloads. A connection
+may now carry a note, shown as `observation_note`, and may state no number of
+observations where its source gives none. What the readers of this record write is
+unchanged.
