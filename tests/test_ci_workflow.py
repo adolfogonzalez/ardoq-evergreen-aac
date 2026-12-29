@@ -113,7 +113,7 @@ class CiWorkflowTest(unittest.TestCase):
         floor = configured.group(1)
         # Each runner measures the share of the tests it ran, and the coverage job
         # adds the shares up: the whole package measured, a shortfall failing it.
-        self.assertIn("          coverage run -m pytest -v\n", self.step("Test"))
+        self.assertIn("          coverage run -m pytest -v --durations=25\n", self.step("Test"))
         self.assertTrue(
             self.step("Coverage").startswith(
                 "        run: |\n"
@@ -156,22 +156,42 @@ class CiWorkflowTest(unittest.TestCase):
 
     def test_the_shares_are_the_whole_suite_and_no_two_overlap(self):
         modules = [f"tests/test_{name}.py" for name in "hgfedcba"] + ["tests/test_a.py"]
-        shares = [conftest.groups_of_shard(modules, index, 3) for index in (1, 2, 3)]
+        shares = [conftest.groups_of_shard(modules, index, 3, {}) for index in (1, 2, 3)]
         self.assertEqual(sorted(m for share in shares for m in share), sorted(set(modules)))
         self.assertEqual(shares[0], ["tests/test_a.py", "tests/test_d.py", "tests/test_g.py"])
-        self.assertEqual(conftest.groups_of_shard(modules, 1, 1), sorted(set(modules)))
+        self.assertEqual(conftest.groups_of_shard(modules, 1, 1, {}), sorted(set(modules)))
         group = "tests/test_a.py::TestOne"
         self.assertEqual(conftest.group_of(group + "::test_it"), group)
         self.assertEqual(conftest.group_of(group + "::test_it[x::y]"), group)
         self.assertEqual(conftest.group_of("tests/test_a.py::test_it"), "tests/test_a.py")
         classes = [f"tests/test_slow.py::Test{name}" for name in "ABCD"]
-        spread = [conftest.groups_of_shard(classes, index, 4) for index in (1, 2, 3, 4)]
+        spread = [conftest.groups_of_shard(classes, index, 4, {}) for index in (1, 2, 3, 4)]
         self.assertEqual(spread, [[c] for c in classes])
         self.assertEqual(conftest.shard_of(" 2/4 "), (2, 4))
         for value in ("", "2", "0/4", "5/4", "a/4", "2/b", "1/65", "-1/4", "1/4/2"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     conftest.shard_of(value)
+
+    def test_a_slow_group_has_a_share_with_little_else(self):
+        groups = [f"tests/test_{name}.py" for name in "abcdefgh"]
+        seconds = {groups[0]: 6.0, groups[5]: 4.0, "tests/test_gone.py": 900.0}
+        shares = [conftest.groups_of_shard(groups, index, 3, seconds) for index in (1, 2, 3)]
+        self.assertEqual(sorted(g for share in shares for g in share), groups)
+        # Sixteen seconds of tests over three runners: six, five and five.
+        cost = [sum(seconds.get(g, conftest.OTHER_SECONDS) for g in share) for share in shares]
+        self.assertEqual(cost, [6.0, 5.0, 5.0])
+        self.assertEqual(shares[0], [groups[0]])
+
+    def test_the_seconds_name_modules_that_exist_and_keep_the_shares_even(self):
+        seconds = conftest.seconds_of_groups()
+        for group, took in seconds.items():
+            with self.subTest(group=group):
+                self.assertGreater(took, conftest.OTHER_SECONDS)
+                self.assertTrue((REPO_ROOT / group.partition("::")[0]).is_file())
+        shares = [conftest.groups_of_shard(list(seconds), n, 4, seconds) for n in range(1, 5)]
+        cost = [sum(seconds[group] for group in share) for share in shares]
+        self.assertLess(max(cost), 1.1 * min(cost))
 
     def job(self, name: str) -> str:
         """The text of the job called ``name``, up to the job after it."""
@@ -186,6 +206,8 @@ class CiWorkflowTest(unittest.TestCase):
         # whichever tests a runner takes: a job of their own runs them on every
         # Python version the tests run on, and no runner of the tests repeats them.
         package, test = self.job("package"), self.job("test")
+        # The one condition of the whole job: a merge that was just tested.
+        package = package.replace("    if: ${{ !cancelled() && needs.tested.outputs.same", "", 1)
         versions = re.findall(r"(?m)^        python-version: (\[.+\])$", self.text)
         self.assertEqual(len(versions), 3)
         self.assertEqual(len(set(versions)), 1)

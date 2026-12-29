@@ -15,13 +15,18 @@ pytest -k "restore or chunking"           # by name
 pytest --cov=ardoq_sync --cov-report=term-missing  # with coverage
 
 python -m unittest discover -s tests # also supported
-TEST_SHARD=2/4 pytest                     # the second quarter of the test classes
+TEST_SHARD=2/4 pytest                     # the second of four equal shares
 ```
 
-`TEST_SHARD` is how the CI workflow splits a pull request's tests across
-runners: `tests/conftest.py` gives each run every `<count>`-th test class (or module's
-functions outside a class), so the shares together are the suite and a slow
-module is spread over them. A share cannot meet the coverage floor alone;
+`TEST_SHARD` is how the CI workflow splits a run's tests across runners:
+`tests/conftest.py` gives each test class (or module's functions outside a
+class) to one share, the slowest first and each to the share with the least to
+do, so the shares together are the suite and take about as long as each other.
+`tests/shard_seconds.json` holds the seconds the slow classes took on a CI
+runner. A class it does not name counts as one second, so an old figure makes a
+share longer and never leaves a test out. When one share runs much longer than
+the others, read the slowest tests at the end of its log and correct the
+figures. A share cannot meet the coverage floor alone;
 the workflow's `coverage` job adds the shares up and judges it. What no share
 changes (the wheel built, installed and run, the examples, the diagrams and the
 generated tables) runs once for each Python version in the `package` job.
@@ -404,7 +409,7 @@ credentials; publishing remains a runtime operation.
 | `test_diagrams.py` | Reproducible Mermaid, Structurizr and Lucid Standard Import output; staleness check. `workspace.lucid`: one `document.json` member with a fixed time, system and attributes, only documented keys, one page per view, IDs within Lucid's rule, integer bounding boxes, boundaries behind and around their members, lines attached to shapes at both ends, external elements styled apart, escaped ASCII text, the 1.5 MiB bound, an archive of the same document compressed otherwise current, symlinked files and directories refused, and a free file name taken where its base's last suffix left off. The pinned schema of the format (`lucid-standard-import.schema.json`): valid Draft 2020-12, closed on every object, met by the generated and the checked-in `workspace.lucid`, and refusing an unlisted key anywhere, `rounding` on a container, an endpoint without its shape or with a position outside 0 to 1, and a document without what Lucid requires |
 | `test_product_diagrams.py` | Technology-product classification (named products, the type fallback, context tiers and the tiers that are products); per-product counts, regions, samples, CVEs and resiliency; relationships rolled up from instances and from a manifest or canonical architecture records; landscape, vendor, focal and Structurizr views and the Lucid package of the landscape and vendor pages, reproducible, quote-safe and meeting the pinned schema; Lucidchart shapes never products; bounded inventory loading, without the records Bronze keeps of components found gone; the `--products` command line; the example repository README's diagram commands run; nodes stamped with their technology product for Ardoq, and the region a record declares |
 | `test_api_readiness.py` | `/readyz` checks, timeouts and problem responses |
-| `test_ci_workflow.py` | CI holds no secrets, uses no untrusted triggers, and runs every gate; the coverage floor equal to `pyproject.toml`'s and every document's that states it, at least 90, on the exact test command; the wheel built before two steps that install it into virtual environments of their own and run from outside the checkout: the core install's `ardoq-sync --help` and its MCP and API commands each exiting 1 naming the `api` extra, and with the extra the four console scripts and two `initialize` handshakes, neither step conditional, tolerant of a failure or given the system's packages; those steps and the checks of the examples and generated documents in a job of their own for each Python version, in no runner of the tests; pyright given the heap its whole check needs; the pull-request gate listing a renamed file under its old path as well as its new one |
+| `test_ci_workflow.py` | CI holds no secrets, uses no untrusted triggers, and runs every gate; the coverage floor equal to `pyproject.toml`'s and every document's that states it, at least 90, on the exact test command; the wheel built before two steps that install it into virtual environments of their own and run from outside the checkout: the core install's `ardoq-sync --help` and its MCP and API commands each exiting 1 naming the `api` extra, and with the extra the four console scripts and two `initialize` handshakes, neither step conditional, tolerant of a failure or given the system's packages; those steps and the checks of the examples and generated documents in a job of their own for each Python version, in no runner of the tests; pyright given the heap its whole check needs; the pull-request gate listing a renamed file under its old path as well as its new one; the shares of the tests being the whole suite with none in two, a slow class in a share with little else, and the seconds they are weighed by naming modules that exist |
 | `test_adr_records.py` | Decision records are numbered, dated, have a status and are indexed |
 | `test_testing_doc.py` | Every test module is listed in this table |
 | `test_github_actions.py` | Workflow-command escaping for pull-request annotations |

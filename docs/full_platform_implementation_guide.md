@@ -3121,7 +3121,7 @@ class StrictArchitectureYamlLoader(yaml.SafeLoader):
 
     yaml_implicit_resolvers = _strict_resolvers()
 
-    def compose_node(self, parent: Node | None, index: int) -> Node | None:
+    def compose_node(self, parent: Node | None, index: Node | int | None) -> Node:
         # check_event reads the next event into current_event without consuming it.
         if self.check_event(NodeEvent):
             event: object = self.current_event
