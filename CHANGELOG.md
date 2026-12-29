@@ -4,6 +4,7 @@
 
 ### Highlights
 
+- **Newer Artifact Download Step In CI:** the coverage job pins `actions/download-artifact` 8.0.2. No behaviour changes.
 - **A ServiceNow Account That May Sign In:** an instance that restricts basic authentication refuses the API requests of an ordinary account whose password is right. Runbook 23 says which account to make and how to tell this from a wrong password. No behaviour changes.
 - **AWS Network Logs, Read Live:** the reader of VPC flow logs found a real call between two EC2 instances with the permissions the guide names (ADR 0080). The readers of all four clouds have now run against real logs, and the architect guide names all four beside `feature.cloud_observed_connections.enabled`. No code changed.
 - **Newer Base Image And PyYAML Type Stubs:** the Dockerfile pins the newer build of `python:3.12-slim-bookworm`, and the `dev` extra pins `types-PyYAML` 6.0.12.20261223. No behaviour changes.
