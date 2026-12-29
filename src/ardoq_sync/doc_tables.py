@@ -235,6 +235,8 @@ def feature_evidence(current: Sequence[str]) -> List[str]:
 
 
 def tenant_checks(current: Sequence[str]) -> List[str]:
+    if not TENANT_CHECKS:
+        return ["None. No check has been run against an Ardoq tenant."]
     rows = [(check.date, check.shown, _code(check.page)) for check in TENANT_CHECKS]
     return _table(("Date", "What it showed", "Recorded in"), rows)
 

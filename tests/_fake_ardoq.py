@@ -20,8 +20,8 @@ real contract is confirmed; the tests will then show exactly what breaks.
   A3. Component upsert is {"batchId", "uniqueBy": ["name", "rootWorkspace"], "body"}.
   A4. Reference upsert is {"uniqueBy": ["source", "target", "type"], "body"}; a
       reference belongs to its source component's workspace, so its body has no
-      rootWorkspace. A `description` in the body was confirmed by the live
-      contract test on 2026-11-01, with a numeric reference type.
+      rootWorkspace. That the body may carry a `description` is not yet
+      confirmed by the live contract test.
   A5. Delete is {"id": oid} or a smart delete {"match": {...}} for zero or more
       rows, and never removes a dependency of the same request's upserts.
   A6. `parent`, `source` and `target` accept either a batchId from the same
@@ -41,15 +41,15 @@ real contract is confirmed; the tests will then show exactly what breaks.
       confirmed by the live contract test.
   A10. A component's custom fields travel in its body's `customFields` object (the
       batch request schema), and an upsert or update changes only the fields it
-      names, leaving the others, such as Survey answers, as they were. Confirmed
-      by the live contract test on 2026-11-22.
-  A11. A custom field sent as null is emptied. Confirmed by the live contract
-      test on 2026-11-22.
+      names, leaving the others, such as Survey answers, as they were. Not yet
+      confirmed by the live contract test.
+  A11. A custom field sent as null is emptied. Not yet confirmed by the live
+      contract test.
   A12. GET /api/v2/workspaces/{id}/context returns `customFields` (each with its
       `apiKey`, `calculated` and `readOnly`) and `componentTypes` (each with its
       `typeId`, `name` and the `customFields` API keys it may carry), as Ardoq's
-      OpenAPI document describes; confirmed by the live contract test on
-      2026-11-22. A workspace without a context set here answers 404, as an Ardoq
+      OpenAPI document describes; not yet confirmed by the live contract
+      test. A workspace without a context set here answers 404, as an Ardoq
       without the resource would.
   A13. Deleting a component removes every reference whose source or target it
       is: a reference cannot outlive either end. Inferred, not documented by

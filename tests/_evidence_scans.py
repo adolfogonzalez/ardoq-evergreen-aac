@@ -80,7 +80,7 @@ def wrong_counts(text: str) -> List[str]:
     ]
 
 
-_CHECKS = {check.date: check for check in TENANT_CHECKS}
+RECORDED_CHECKS = {check.date: check for check in TENANT_CHECKS}
 _DATE = re.compile(r"\b20[0-9]{2}-[0-9]{2}-[0-9]{2}\b")
 _TENANT = re.compile(
     r"\bArdoq (?:tenant|organisation|environment|sandbox)\b"
@@ -142,7 +142,8 @@ def _is_recorded(sentence: str, dates: Set[str]) -> bool:
     """Whether every date is a recorded check's and ``sentence`` names its subject."""
     said = sentence.lower()
     return bool(dates) and all(
-        date in _CHECKS and any(word.lower() in said for word in _CHECKS[date].subjects)
+        date in RECORDED_CHECKS
+        and any(word.lower() in said for word in RECORDED_CHECKS[date].subjects)
         for date in dates
     )
 

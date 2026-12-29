@@ -85,3 +85,13 @@ against a sandbox tenant, and all three passed: the workspace context
 lists each component type's writable fields (A12), an upsert's `customFields`
 change only the fields they name, so Survey answers survive a sync (A10), and a
 null empties a field (A11). They are now confirmed behaviour, not assumptions.
+
+## Note, 2026-12-29: not run against a tenant
+
+The note of 2026-11-22 is withdrawn. Nothing in this repository has been run
+against an Ardoq tenant, so the field lists of a workspace context (A12), the
+field-by-field update (A10) and the null that empties a field (A11) are
+assumptions, as the Consequences say. They are read from Ardoq's documentation
+and held against the stand-in `tests/_fake_ardoq.py`. The custom field checks of
+`tests/test_contract_ardoq.py` are still to be run on a sandbox tenant before the
+first sync.

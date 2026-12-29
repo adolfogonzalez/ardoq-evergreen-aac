@@ -38,18 +38,16 @@ anything of that column.
 
 ## The checks on an Ardoq tenant
 
-These checks of November 2026 are the only ones against an Ardoq tenant whose
-result this repository records. Everything else that is said of Ardoq is held
-against the stand-in `tests/_fake_ardoq.py` and the assumptions it lists. A
-check of 2026-11-07, of the shape in which a reference pattern is published, is
-mentioned in the project's papers; its result was not kept, and it is therefore
-not counted.
+Everything this repository says of Ardoq is held against the stand-in
+`tests/_fake_ardoq.py` and the assumptions it lists, which were read from
+Ardoq's documentation or, where it is silent, inferred.
+`tests/test_contract_ardoq.py` asks a real tenant whether they are right. Until
+it has run and its result is recorded here, every one of them is an assumption.
+Decision records of November and December 2026 mention checks on a tenant; later
+notes in them take that back.
 
 <!-- generated:tenant-checks by python -m ardoq_sync.doc_tables -->
-| Date | What it showed | Recorded in |
-| --- | --- | --- |
-| 2026-11-01 | The shape of a batch of upserts, with a reference type given by its number | `docs/architecture_as_code.md` |
-| 2026-11-22 | The writable fields a workspace context lists for each type, an upsert that changes only the custom fields it names, and a null that empties a field | `docs/adr/0024-ardoq-custom-fields-checked-against-the-workspace-model.md` |
+None. No check has been run against an Ardoq tenant.
 <!-- /generated:tenant-checks -->
 
 ## The sources
@@ -97,7 +95,7 @@ not counted.
 | The read-only MCP server (ADR 0028) | `test_mcp_server.py`, `test_mcp_http.py` | 2026-12-20: "The API's Unity Catalog data source and the MCP server's tools read what was" | None recorded | The server deployed behind the gateway | Nothing: it adds nothing to what Ardoq is sent |
 | The canonical model and its Gold views (ADR 0015) | `test_canonical_orchestrator.py`, `test_canonical_resolution_scenarios.py` | 2026-12-15: "over what the Azure, AWS, GCP, OCI, GitHub and ServiceNow sources read that day"; 2026-12-17: "The canonical job, started by hand as its service principal" | 2026-12-28: "the bootstrap's key, the sync, the canonical job" | An estate of production size, and records staged after a tenant took them | The staging that follows an accepted push |
 | Masked data in DEV and QA (ADR 0061) | `test_masked_client.py`, `test_masking_agreement.py`, `test_masking_views.py` | 2026-12-22: "with the masked views of ADR 0061: the masking"; 2026-12-28: "A masked deployment run whole" | None recorded | A masked Ardoq environment | Masked names and fields, and a rename of a masked component |
-| Deleting orphans and emptying fields no source supplies (ADR 0024) | `test_manager.py`, `test_aligner.py`, `test_aligner_switches.py`, `test_field_model.py` | None recorded | None recorded | Only a tenant can show the rest | Every deletion; that a null empties a field was shown in November 2026 |
+| Deleting orphans and emptying fields no source supplies (ADR 0024) | `test_manager.py`, `test_aligner.py`, `test_aligner_switches.py`, `test_field_model.py` | None recorded | None recorded | Only a tenant can show the rest | Every deletion, and that a null empties a field |
 | Backup, restore and migration (ADR 0014) | `test_backup.py`, `test_restore_phases.py`, `test_migration.py` | None recorded | None recorded | Only a tenant can show the rest | Every restore: the create and update shapes of its batches are assumptions |
 | Links from the architecture repository (ADR 0017) | `test_repository_links.py`, `test_runtime_resources.py`, `test_link_reconciler.py` | None recorded | None recorded | A repository other than the examples | Its references as a tenant stores them |
 | Reference architectures and conformance to them (ADR 0012) | `test_patterns.py`, `test_pattern_conformance.py`, `test_pattern_sync.py` | None recorded | None recorded | A pattern library other than the examples | Its components, its references and its reports |

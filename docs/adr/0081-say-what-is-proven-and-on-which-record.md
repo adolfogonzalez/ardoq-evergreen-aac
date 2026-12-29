@@ -88,3 +88,12 @@ tables are.
 - **A level of maturity for each feature.** It would hide which of the three
   kinds of evidence there is, and invite an average.
 - **Rows written by hand in the page.** That is how the numbers came to differ.
+
+## Note, 2026-12-29: no check has run on an Ardoq tenant
+
+The list of point 4 held two checks of November 2026. Neither was run against an
+Ardoq tenant, so both are taken out and the list is empty. The Context's last
+sentence, that something was recorded on a tenant in November 2026, is wrong for
+the same reason. The rule stands and is now stricter: no document may call
+anything proven on an Ardoq tenant until a run of `tests/test_contract_ardoq.py`
+is kept and recorded in the list.

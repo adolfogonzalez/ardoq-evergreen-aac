@@ -59,10 +59,10 @@ class Evidence:
 
 @dataclass(frozen=True)
 class TenantCheck:
-    """A check that did run against an Ardoq tenant: what it showed, and the
-    document that records it in the words of ``quote``. ``subjects`` are words of
-    its subject: a sentence that gives its date and names none of them speaks of
-    something else, and that date does not prove it."""
+    """One run against an Ardoq tenant: what it showed, and the document that
+    records it in the words of ``quote``. ``subjects`` are words of its subject: a
+    sentence that gives its date and names none of them speaks of something else,
+    and that date does not prove it."""
 
     date: str
     shown: str
@@ -399,7 +399,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
         "Deleting orphans and emptying fields no source supplies",
         ("test_manager.py", "test_aligner.py", "test_aligner_switches.py", "test_field_model.py"),
         "Only a tenant can show the rest",
-        "Every deletion; that a null empties a field was shown in November 2026",
+        "Every deletion, and that a null empties a field",
         flags=(
             flags.FF_FEATURE_MODEL_ALIGNER,
             flags.FF_FEATURE_ALIGNER_ORPHAN_DELETION,
@@ -979,22 +979,7 @@ FEATURE_EVIDENCE: Tuple[Evidence, ...] = (
     ),
 )
 
-# Every check against an Ardoq tenant whose result this repository records. Both
-# were made in November 2026, and no document may call more than these proven.
-TENANT_CHECKS: Tuple[TenantCheck, ...] = (
-    TenantCheck(
-        "2026-11-01",
-        "The shape of a batch of upserts, with a reference type given by its number",
-        "docs/architecture_as_code.md",
-        "in a sandbox workspace (2026-11-01), with a numeric reference type",
-        ("batch", "upsert", "numeric reference type"),
-    ),
-    TenantCheck(
-        "2026-11-22",
-        "The writable fields a workspace context lists for each type, an upsert that "
-        "changes only the custom fields it names, and a null that empties a field",
-        "docs/adr/0024-ardoq-custom-fields-checked-against-the-workspace-model.md",
-        "and all three passed: the workspace context",
-        ("workspace context", "custom field", "customFields", "null"),
-    ),
-)
+# The runs against an Ardoq tenant. There is none, so no document may call
+# anything proven on one (ADR 0081). The first run of
+# ``tests/test_contract_ardoq.py`` whose output is kept is the first entry.
+TENANT_CHECKS: Tuple[TenantCheck, ...] = ()

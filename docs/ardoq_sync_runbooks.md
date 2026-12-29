@@ -2166,9 +2166,9 @@ Since ADR 0024 every field the sync publishes travels in the component body's
 component's type, and is emptied when its source stops supplying it.
 
 1. **Confirm the contract on each Ardoq organisation.** The checks of custom
-   fields, of the null that empties one and of the workspace context passed
-   against a sandbox tenant on 2026-11-22 (ADR 0024); repeat them before the first
-   sync to another organisation and after an Ardoq upgrade. In a scratch workspace whose
+   fields, of the null that empties one and of the workspace context have not
+   been run against any tenant yet (ADR 0024); run them before the first sync to
+   an organisation and after an Ardoq upgrade. In a scratch workspace whose
    component type carries two Text fields, run:
    ```bash
    export ARDOQ_CONTRACT_URL=https://<tenant>.ardoq.com ARDOQ_CONTRACT_TOKEN=...

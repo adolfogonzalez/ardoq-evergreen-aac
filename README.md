@@ -351,13 +351,12 @@ Alongside the unit tests, `tests/test_integration_pipeline.py` runs the whole
 pipeline -- mapper -> chunked batch -> server state -> backup -> restore -- against a
 stateful in-memory Ardoq.
 
-> **Ardoq v2 contract verification.** Standard component and reference upserts,
-> `customFields` updates, null field clearing and workspace context field lists
-> were confirmed against a sandbox tenant on 2026-11-01 and 2026-11-22
-> ([ADR 0024](docs/adr/0024-ardoq-custom-fields-checked-against-the-workspace-model.md)).
-> Restore `create` and `update` batch shapes remain encoded as assumptions
-> A1-A9 in `tests/_fake_ardoq.py` pending a live sandbox restore run
-> (`tests/test_contract_ardoq.py`). See [docs/testing.md](docs/testing.md).
+> **Ardoq v2 contract verification.** Nothing has been run against an Ardoq
+> tenant yet. Every request shape and answer is a numbered assumption in
+> `tests/_fake_ardoq.py`, the stand-in the tests run against, read from Ardoq's
+> documentation or inferred where it is silent. `tests/test_contract_ardoq.py`
+> checks them on a sandbox tenant; run it before the first sync. See
+> [docs/testing.md](docs/testing.md).
 
 ### Read-only MCP server
 

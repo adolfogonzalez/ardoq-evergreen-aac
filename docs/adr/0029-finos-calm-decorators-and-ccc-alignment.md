@@ -196,3 +196,11 @@ test whose result was not kept. A rename in place by `_id` and the round trip of
 `TestCalmRenameContract` in `tests/test_contract_ardoq.py`, and no document may
 call them proven before that. The checks this repository does record are those
 of November 2026 ([the list](../evidence.md#the-checks-on-an-ardoq-tenant)).
+
+## Note, 2026-12-29: no check has run on an Ardoq tenant
+
+Nothing in this repository has been run against an Ardoq tenant. The note of
+2026-12-03 is withdrawn, and so is the last sentence of the note above: the
+checks of November 2026 it points at were not run against one either and are
+taken off the list
+([ADR 0081](0081-say-what-is-proven-and-on-which-record.md)).

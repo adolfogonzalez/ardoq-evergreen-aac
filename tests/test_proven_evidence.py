@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
 from unittest import mock
 
+import _evidence_scans
 from _evidence_scans import (
     LISTED_SOURCES,
     log_entries,
@@ -25,6 +26,7 @@ from ardoq_sync.evidence_records import (
     TENANT_CHECKS,
     Evidence,
     Record,
+    TenantCheck,
 )
 from ardoq_sync.source_descriptors import SOURCES, Source
 
@@ -33,11 +35,25 @@ TESTS = ROOT / "tests"
 README = ROOT / "README.md"
 TEST_GUIDE = ROOT / "docs" / "testing.md"
 EVERY_ROW: Tuple[Evidence, ...] = SOURCE_EVIDENCE + FEATURE_EVIDENCE
-# A decision record keeps the words of its day. The one that called a test by
-# hand a confirmation carries a later note that takes the word back, and is left
-# out of the scan only while it does.
-CORRECTED_RECORD = "*-finos-calm-decorators-and-ccc-alignment.md"
-CORRECTING_NOTE = "## Note, 2026-12-27: the rename is not proven"
+# A decision record keeps the words of its day. Those that called something
+# confirmed on a tenant carry a later note that takes the word back, and are left
+# out of the scan only while they do.
+CORRECTED_RECORDS = {
+    "*-ardoq-custom-fields-checked-against-the-workspace-model.md": (
+        "## Note, 2026-12-29: not run against a tenant"
+    ),
+    "*-finos-calm-decorators-and-ccc-alignment.md": (
+        "## Note, 2026-12-29: no check has run on an Ardoq tenant"
+    ),
+}
+# What a kept run of the contract tests would look like in the list.
+RECORDED = TenantCheck(
+    "2030-01-02",
+    "The shape of a batch",
+    "docs/evidence.md",
+    "the words of its page",
+    ("batch", "null"),
+)
 # Of a tenant of Entrio, which the words of the scan cannot tell from one of Ardoq.
 OF_ANOTHER_TENANT = "An operator who ran the former calls against a tenant that answered them"
 ROWS = "src/ardoq_sync/evidence_records.py"
@@ -205,8 +221,7 @@ class RecordsTest(unittest.TestCase):
                     entry = set(re.findall(r"[a-z0-9]+", self.entry(record).lower()))
                     self.assertTrue(words & entry, f"the entry names none of {sorted(words)}")
 
-    def test_a_check_on_a_tenant_is_of_november_and_in_the_page_it_names(self) -> None:
-        self.assertEqual([check.date for check in TENANT_CHECKS], ["2026-11-01", "2026-11-22"])
+    def test_a_check_on_a_tenant_is_in_the_page_it_names(self) -> None:
         for check in TENANT_CHECKS:
             with self.subTest(date=check.date):
                 page = " ".join(read(ROOT / check.page).split())
@@ -240,6 +255,18 @@ class TablesTest(unittest.TestCase):
                 self.assertEqual(cells[3] == "None recorded", not row.live)
                 for record in (*row.warehouse, *row.live):
                     self.assertIn(f'{record.date}: "{record.quote}"', cells[2] + cells[3])
+
+    def test_the_page_says_that_no_check_ran_until_one_is_recorded(self) -> None:
+        with mock.patch.object(doc_tables, "TENANT_CHECKS", ()):
+            self.assertEqual(
+                doc_tables.tenant_checks(()),
+                ["None. No check has been run against an Ardoq tenant."],
+            )
+        with mock.patch.object(doc_tables, "TENANT_CHECKS", (RECORDED,)):
+            self.assertEqual(
+                doc_tables.tenant_checks(())[2:],
+                ["| 2030-01-02 | The shape of a batch | `docs/evidence.md` |"],
+            )
 
 
 class CountsTest(unittest.TestCase):
@@ -284,9 +311,12 @@ class TenantClaimsTest(unittest.TestCase):
     """Nothing is called proven on an Ardoq tenant beyond the recorded checks."""
 
     def test_no_shipped_text_claims_more_than_the_recorded_checks(self) -> None:
-        corrected = list((ROOT / "docs" / "adr").glob(CORRECTED_RECORD))
-        self.assertEqual(len(corrected), 1)
-        self.assertIn(CORRECTING_NOTE, read(corrected[0]))
+        corrected: List[Path] = []
+        for name, note in CORRECTED_RECORDS.items():
+            found = list((ROOT / "docs" / "adr").glob(name))
+            self.assertEqual(len(found), 1, name)
+            self.assertIn(note, read(found[0]))
+            corrected.extend(found)
         problems = [
             f"{path.relative_to(ROOT)}: {claim}"
             for path in shipped_texts()
@@ -317,18 +347,31 @@ class TenantClaimsTest(unittest.TestCase):
             "Restores were confirmed against Ardoq, and no error was seen.",
             "Checked against an Ardoq tenant.",
             "The push was exercised on a customer tenant.",
-            "Restores were confirmed on an Ardoq tenant on 2026-11-22",
-            "The shape of a pattern was confirmed against a tenant on 2026-11-07.",
+            "Restores were confirmed on an Ardoq tenant on 2030-01-02",
+            "The shape of a batch was confirmed against a tenant on 2030-01-03.",
+            "The shape of a batch was confirmed against a sandbox tenant on 2026-11-01.",
             "Tested on the stand-in and on a live Ardoq tenant.",
             "The rename is verified by a manual test on an Ardoq tenant.",
             "The batch defaults are tested by hand against a live Ardoq tenant.",
+        )
+        recorded = (
+            "The shape of a batch was confirmed against a sandbox tenant on 2030-01-02.",
+            "## Note, 2030-01-02\n\nThe null that empties a field passed on a sandbox tenant.",
+        )
+        # With nothing recorded, no date excuses a claim.
+        nothing: Dict[str, TenantCheck] = {}
+        with mock.patch.object(_evidence_scans, "RECORDED_CHECKS", nothing):
+            for text in (*claims, *recorded):
+                with self.subTest(nothing_recorded=text):
+                    self.assertEqual(len(unrecorded_tenant_claims(text)), 1)
+        self.enterContext(
+            mock.patch.object(_evidence_scans, "RECORDED_CHECKS", {RECORDED.date: RECORDED})
         )
         for text in claims:
             with self.subTest(claim=text):
                 self.assertEqual(len(unrecorded_tenant_claims(text)), 1)
         allowed = (
-            "The shape of a batch was confirmed against a sandbox tenant on 2026-11-01.",
-            "## Note, 2026-11-22\n\nThe null that empties a field passed on a sandbox tenant.",
+            *recorded,
             "The URL of each Ardoq environment is validated by validate_url()",
             "The token is validated against the tenant that issued it",
             "It was tested against the fake Ardoq, which stands in for a live Ardoq tenant",

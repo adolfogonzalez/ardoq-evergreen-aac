@@ -1233,8 +1233,8 @@ enterprise-side access, licences or Ardoq configuration. Sprint 8 is further
 development in this repository. Stories that were decided, merged or not
 needed were removed.
 
-`EA-203` is done: the documented batch request shape passed
-`tests/test_contract_ardoq.py` against a sandbox workspace on 2026-11-01.
+`EA-203` is open: `tests/test_contract_ardoq.py` checks the documented batch
+request shape on a sandbox workspace, and has not been run against one.
 
 **Sprint 1: Architecture manifest onboarding**
 
@@ -1261,12 +1261,13 @@ needed were removed.
   the policy rules and diagram freshness. Remaining: point the CI paths and the
   pull-request gate's `--repository` at the real architecture repository once
   EA-102 settles it.
-- `EA-203` **Done.** The Ardoq v2 batch contract passed `test_contract_ardoq.py`
-  in a sandbox workspace (2026-11-01), with a numeric reference type. The
-  create and update operations a restore now sends (assumption A9) have not yet
-  been run there. Remaining:
-  re-run it after any Ardoq API change, and once with a label if any reference
-  type is configured by name.
+- `EA-203` Run `tests/test_contract_ardoq.py` in a sandbox workspace. It has not
+  been run against a tenant: the shape of a batch of upserts, the create and
+  update operations a restore sends (assumption A9) and the custom field checks
+  (A10 to A12) are all to be shown. Run it with a numeric reference type, once
+  with a label if any reference type is configured by name, and again after any
+  Ardoq API change. Acceptance: every check passes and its result is recorded in
+  [What is proven](evidence.md).
 - `EA-204` **Done.** Require risk links on pull requests that change manifests
   or architecture repositories. Acceptance: a change without a declared risk ID
   or a "No risk impact:" justification fails CI, as do policy errors and
